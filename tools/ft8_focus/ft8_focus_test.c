@@ -1086,6 +1086,38 @@ static void typed_call(void) {
     close_ft8();
 }
 
+static const char *last_cell(void) {
+    lv_obj_t *list = table_view_obj();
+    uint16_t  n    = lv_table_get_row_cnt(list);
+
+    return n ? lv_table_get_cell_value(list, n - 1, 0) : "";
+}
+
+/* A partner's free text after the QSO ("HNY JIM"): a message to us, its sender marked as likely, with Show: CQ too */
+static void free_text_rows(void) {
+    scenario = "free text of a QSO partner";
+    strcpy(params.callsign.x, "ON6URE");
+    strcpy(params.qth.x, "jo21cv");
+    param_i_set(cfg_ft8_show_all, 0);
+    open_ft8();
+    slot_info_t rx = {.odd = true};
+    on_tick(&rx, true, 0, NULL);
+    add_rx_text(-9, "ON6URE DL1ABC RR73", &rx, 1200, 0);
+    step();
+    add_rx_text(-9, "HNY JIM", &rx, 1205, 0);
+    step();
+    expect(strstr(last_cell(), "DL1ABC? HNY JIM") != NULL, "partner's free text shown with its likely sender");
+    uint16_t rows = lv_table_get_row_cnt(table_view_obj());
+    add_rx_text(-9, "HNY ALL", &rx, 1600, 0);
+    step();
+    expect(lv_table_get_row_cnt(table_view_obj()) == rows, "free text of nobody we know: hidden under Show: CQ");
+    slot_info_t even = {0};
+    add_rx_text(-9, "GL", &even, 1205, 0);
+    step();
+    expect(lv_table_get_row_cnt(table_view_obj()) == rows, "free text in the other parity: not the partner's");
+    close_ft8();
+}
+
 static void typed_call_ends_run(void) {
     scenario = "typed call during a Gatherer run";
     open_ft8();
@@ -1444,6 +1476,7 @@ int __wrap_main(void) {
     replies();
     typed_call();
     typed_call_ends_run();
+    free_text_rows();
     swr_stop(true);
     swr_stop(false);
     swr_stops_gatherer();

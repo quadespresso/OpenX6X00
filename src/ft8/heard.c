@@ -49,6 +49,9 @@ void ft8_heard_add(const cell_data_t *cd, uint32_t now_ms) {
 
     if (cd->cell_type != CELL_RX_MSG && cd->cell_type != CELL_RX_CQ && cd->cell_type != CELL_RX_TO_ME) return;
     if (!cd->meta.call_de[0] || cd->meta.call_de[0] == '<') return;     /* no call, or one we only know hashed */
+    /* A partner's free text, its sender inferred (qso.h): a logged station's tile would go red again and invite a new
+     * QSO, and it has no report for the tag */
+    if (cd->meta.likely) return;
     drop_old(now_ms);
     for (int i = 0; i < heard_n && !st; i++)
         if (!strcmp(heard[i].cd.meta.call_de, cd->meta.call_de)) st = &heard[i];

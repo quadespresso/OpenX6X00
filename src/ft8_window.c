@@ -1079,6 +1079,8 @@ static void decoder_start(void) {
                                                 param_i_get(cfg_ft8_max_repeats));
 
     ftx_qso_processor_set_is_pota(p, pota_spotted);
+    /* A station that sent to us stays a likely sender of free text for 5 minutes of slots: 20 FT8, 40 FT4 */
+    ftx_qso_processor_set_partner_slots(p, (int)(300.0f / ftx_slot_time(cur_proto()) + 0.5f));
     ftx_qso_processor_set_auto(p, param_i_get(cfg_ft8_auto));     /* the setting, not qso.cpp's default (on) */
     /* A call like KF0QGT/6Y answers in the type 4 form, with the hash of it kept for the calls to us */
     ftx_qso_processor_set_local_standard(p, !params.callsign.x[0] || ftx_call_is_standard(params.callsign.x));
@@ -2565,7 +2567,7 @@ static void set_country(cell_data_t *row, const char *call) {
  * its row unless Show CQ hides it */
 static void add_rx_text(int16_t snr, const char *text, const slot_info_t *slot, float freq_hz, float time_sec) {
     bool           odd  = slot->odd;
-    ftx_msg_meta_t meta = {.freq_hz = freq_hz, .time_sec = time_sec};  /* call_de stays "" for unknown messages */
+    ftx_msg_meta_t meta = {.freq_hz = freq_hz, .time_sec = time_sec, .odd = odd};  /* call_de "" for unknown ones */
     ftx_tx_msg_t   ignored;
     char           was[sizeof(tx_msg.msg)];
     ui_job_t       j = {0};
@@ -2638,8 +2640,10 @@ static void add_rx_text(int16_t snr, const char *text, const slot_info_t *slot, 
         row.worked_type = qso_log_search_worked(
             meta.call_de, proto()->log_mode, qso_log_freq_to_band(radio_qso(cparam_i_get(cfg_fg_freq)).tx_hz));
     row.pota = meta.call_de[0] && (!strncmp(text, "CQ POTA ", 8) || pota_spotted(meta.call_de));
-    snprintf(row.text, sizeof(row.text), "%s %s", slot_time, text);
-    if (parsed) set_country(&row, meta.call_de);
+    /* A partner's free text: its sender is inferred (qso.h), "DL1ABC? HNY JIM" */
+    if (meta.likely) snprintf(row.text, sizeof(row.text), "%s %s? %s", slot_time, meta.call_de, text);
+    else snprintf(row.text, sizeof(row.text), "%s %s", slot_time, text);
+    if (parsed || meta.likely) set_country(&row, meta.call_de);
     else row.flag = -1;
     if (station_qth()[0] && meta.grid[0]) {
         double lat, lon;

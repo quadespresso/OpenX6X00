@@ -52,10 +52,10 @@ static void check_qth(time_t start) {
     spot(start + CYCLE_S);
     assert(strstr(posted, "&rgrid=JO22&") && !strstr(posted, "JO76"));
     assert(strstr(posted, "&tgrid=FN42&"));
-    gps_network_report(true, 57.06, 14.12);
+    gps_report(gps_config().source, &(gps_reading_t){.lat = 57.06, .lon = 14.12});
     spot(start + 2 * CYCLE_S);
     assert(strstr(posted, "&rgrid=JO77bb&"));
-    gps_network_report(false, 0, 0);
+    gps_report(gps_config().source, NULL);
     spot(start + 3 * CYCLE_S);
     assert(strstr(posted, "&rgrid=JO22&"));
     assert(station_qth_save("JO"));
