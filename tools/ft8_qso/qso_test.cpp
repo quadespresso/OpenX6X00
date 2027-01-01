@@ -2140,6 +2140,39 @@ static void free_text(void) {
     m = rx_par("W9XYZ K1ABC", -10, 1200, true);
     check(!m.likely, "\"W9XYZ K1ABC\" at A1AAA's offset: not A1AAA's (%s)", m.call_de);
 
+    begin("DE, QRZ or CQ and a call: a standard message, not the partner's free text (de_call_not_free_text)");
+    work("A1AAA", 1200, true);
+    slot_end();
+    our_slot();
+    const char *named[] = {"DE W9XYZ", "QRZ W9XYZ", "CQ W9XYZ"};
+    for (const char *t : named) {
+        m = rx_par(t, -10, 1210, true);
+        check(!m.likely && strcmp(m.call_de, "A1AAA"), "\"%s\" at A1AAA's offset: not A1AAA's (%s)", t, m.call_de);
+    }
+
+    begin("A full partner list drops the stalest, not one just heard again (full_list_drops_stalest)", false);
+    work("A1AAA", 1200, true);
+    slot_ends(6);   /* the QSO logged and gone from the sequence: A1AAA is in the partner list only */
+    char call[16], text[40];
+    for (int i = 0; i < 16; i++) {   /* 16 more callers, in the other parity, far from A1AAA */
+        snprintf(call, sizeof(call), "%c%dABC", i < 10 ? 'K' : 'N', i % 10);
+        snprintf(text, sizeof(text), ME " %s IN80", call);
+        rx_par(text, -10, 300 + 100 * i, false);
+        if (i == 14) rx_par(ME " A1AAA 73", -10, 1200, true);   /* A1AAA again, the list full */
+    }
+    slot_ends(6);   /* callers set aside are gone by now; partners stay 20 slot ends */
+    m = rx_par("HNY JIM", -10, 1205, true);
+    check(likely_from(m, "A1AAA"), "A1AAA heard again before the 17th caller: still likely A1AAA (%s)", m.call_de);
+
+    begin("The latest partner's slots, for free text of our own (latest_partner_odd)");
+    bool odd = false;
+    check(!ftx_qso_processor_partner_odd(qso, &odd), "no partner: none");
+    work("A1AAA", 1200, true);
+    check(ftx_qso_processor_partner_odd(qso, &odd) && odd, "A1AAA sends in odd slots");
+    slot_end();
+    rx_par(ME " B2BBB IN80", -10, 900, false);
+    check(ftx_qso_processor_partner_odd(qso, &odd) && !odd, "B2BBB, heard last, in even slots");
+
     begin("No QSO at all: free text has no sender, as before");
     m = rx_par("HNY ALL", -10, 1200, true);
     check(no_sender(m), "no partner: no sender");
@@ -2169,6 +2202,24 @@ static void free_text_input(void) {
     check(refused("HNY!"), "! refused");
     check(refused("73, GL"), ", refused");
     check(refused("CQ A1AAA"), "a standard message (CQ A1AAA) refused: free text only");
+
+    /* Everyday texts whose words ft8_lib would take for hashed calls ("<...> <...>") go as free text (#1 review) */
+    const char *everyday[] = {"HNY JIM", "HNY ALL", "TNX FER CALL", "TNX QSO", "PSE QSL", "MERRY XMAS", "GL ES 73"};
+    for (const char *t : everyday) {
+        char out[14], decoded[FTX_MAX_MESSAGE_LENGTH] = "";
+        ftx_message_t m;
+        check(ftx_free_text_check(t, out) == FTX_FREE_TEXT_OK && !strcmp(out, t), "\"%s\" accepted", t);
+        check(ftx_encode_free_text(&m, out) == FTX_MESSAGE_RC_OK && ftx_message_get_type(&m) == FTX_MESSAGE_TYPE_FREE_TEXT &&
+                  ftx_message_decode(&m, NULL, decoded) == FTX_MESSAGE_RC_OK && !strcmp(decoded, t),
+              "\"%s\" goes out as free text and decodes back (%s)", t, decoded);
+    }
+    /* Refused, each for its own reason */
+    char out[14];
+    check(ftx_free_text_check("", out) == FTX_FREE_TEXT_EMPTY, "empty: EMPTY");
+    check(ftx_free_text_check("1234567890ABCD", out) == FTX_FREE_TEXT_LONG, "14 characters: LONG");
+    check(ftx_free_text_check("HNY!", out) == FTX_FREE_TEXT_CHARS, "!: CHARS");
+    const char *calls[] = {"CQ DL1ABC", "K1ABC W9XYZ", "DE W9XYZ", "QRZ W9XYZ", "K1A W9X R-05", "CQ DX K1ABC"};
+    for (const char *t : calls) check(ftx_free_text_check(t, out) == FTX_FREE_TEXT_CALLS, "\"%s\": CALLS", t);
 
     ftx_message_t msg;
     char          decoded[FTX_MAX_MESSAGE_LENGTH];

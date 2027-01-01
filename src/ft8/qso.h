@@ -137,6 +137,7 @@ class FTxQsoProcessor {
     void set_hound(bool on);
     /// @brief Slot ends a station that sent to us stays a likely sender of free text after that message (5 minutes)
     void set_partner_slots(int slots);
+    bool partner_odd(bool *odd) const;
     /// @brief A message of ours is keyed: a QSO whose report it is stays, also when the operator moves on meanwhile.
     /// One of sent() and not_sent() follows
     void sending(std::string text);
@@ -232,6 +233,8 @@ extern void ftx_qso_processor_reset(FTxQsoProcessor *p);
 extern void ftx_qso_processor_set_hound(FTxQsoProcessor *p, bool on);
 /* Slot ends a station that sent to us stays a likely sender of free text: 5 minutes of slots (20 FT8, 40 FT4) */
 extern void ftx_qso_processor_set_partner_slots(FTxQsoProcessor *p, int slots);
+/* The slots of the station that sent to us last, for free text of our own; false with none */
+extern bool ftx_qso_processor_partner_odd(FTxQsoProcessor *p, bool *odd);
 extern void ftx_qso_processor_start_qso(FTxQsoProcessor *p, const ftx_msg_meta_t *meta, ftx_tx_msg_t *tx_msg);
 /* Can we encode an opening message to this other station? Leaves the sequence alone. */
 extern bool ftx_qso_processor_can_call(FTxQsoProcessor *p, const char *call);

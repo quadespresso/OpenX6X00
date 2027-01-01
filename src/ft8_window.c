@@ -2360,6 +2360,9 @@ static bool call_typed(void) {
 
 static char free_text_last[14];     /* the last one sent, this session */
 static int  free_text_odd = -1;     /* the box's: our slots when it answers a partner's row, -1 to choose */
+/* Queued and not yet sent, under qso_mux: sent packed as free text while tx_msg is still it, and kept over the
+ * sequence's answer to the partner meanwhile (its repeated RR73) */
+static char free_text_queued[14];
 
 /* Why free text cannot go now, NULL when it can. A run keeps the transmitter: stop it first */
 static const char *free_text_refused(void) {
@@ -2377,9 +2380,12 @@ static const char *free_text_refused(void) {
 static bool free_text_queue(const char *text, int odd, const char **why) {
     char out[sizeof(free_text_last)];
 
-    if (!ftx_free_text_normalize(text, out)) {
-        *why = "Free text: up to 13 of A-Z 0-9 + - . / ? and space";
-        return false;
+    switch (ftx_free_text_check(text, out)) {
+        case FTX_FREE_TEXT_OK: break;
+        case FTX_FREE_TEXT_EMPTY: *why = "Free text: type a message"; return false;
+        case FTX_FREE_TEXT_LONG: *why = "Free text: 13 characters at most"; return false;
+        case FTX_FREE_TEXT_CHARS: *why = "Free text: A-Z 0-9 + - . / ? and space only"; return false;
+        case FTX_FREE_TEXT_CALLS: *why = "Free text: that names a station; answer its row"; return false;
     }
     qso_lock();
     if ((*why = free_text_refused())) {
@@ -2387,8 +2393,12 @@ static bool free_text_queue(const char *text, int odd, const char **why) {
         return false;
     }
     strcpy(tx_msg.msg, out);
+    strcpy(free_text_queued, out);
     tx_msg.repeats = 1;
+    bool partner_odd;
     if (odd >= 0) tx_odd = odd;
+    /* the slots opposite the station that sent to us last: a QSO just ended and set aside is still heard there */
+    else if (ftx_qso_processor_partner_odd(qso, &partner_odd)) tx_odd = !partner_odd;
     else if (!ftx_qso_processor_has_current(qso)) tx_odd = first_tx_slot_odd();
     first_reply    = false;
     tx_gen++;
@@ -2661,6 +2671,12 @@ static void add_rx_text(int16_t snr, const char *text, const slot_info_t *slot, 
     snprintf(was, sizeof(was), "%s", tx_msg.msg);
     int done = done_n;
     ftx_qso_processor_add_rx_text(qso, text, snr, &meta, hound_on ? &ignored : &tx_msg);
+    /* The operator's free text, queued and not sent, stays: the sequence's answer (to a repeated RR73, say) does not
+     * take its place */
+    if (!hound_on && free_text_queued[0] && !strcmp(was, free_text_queued) && strcmp(tx_msg.msg, was)) {
+        strcpy(tx_msg.msg, was);
+        tx_msg.repeats = 1;
+    }
 
     if (aa_active() && !answer_taken && meta.type == FTX_MSG_TYPE_CQ && meta.call_de[0])
         ft8_aa_heard(&meta);
@@ -2915,7 +2931,11 @@ static bool transmit(const slot_info_t *slot, float sec, bool first) {
 
     uint16_t offset = params.ft8_tx_freq.x;
     ftx_tx_settings_t tx = {radio_tx_freq() + offset, tx_player_power()};
-    tx_worker_rc_t rc = tx_worker_run(out.msg, offset, AUDIO_PLAY_RATE, base_gain_offset, tx_stopped_cb, &deadline);
+    qso_lock();
+    bool free_text = free_text_queued[0] && !strcmp(out.msg, free_text_queued);   /* the operator's, as typed */
+    qso_unlock();
+    tx_worker_rc_t rc = tx_worker_run(out.msg, free_text, offset, AUDIO_PLAY_RATE, base_gain_offset, tx_stopped_cb,
+                                      &deadline);
 
     /* It counts for the message that went out, not for one the operator chose meanwhile. One too late into its slot
      * to key (the clock stepped since the slot's tick, a long last decode) did not go: its repeat is kept */
@@ -2923,6 +2943,7 @@ static bool transmit(const slot_info_t *slot, float sec, bool first) {
     sending = false;
     /* A rejected retry must leave the last transmitted report's settings intact. */
     if (rc == TX_WORKER_SENT) {
+        if (free_text) free_text_queued[0] = '\0';
         if (is_hound) hound_tx = tx;
         else ftx_qso_processor_sent(qso, out.msg, tx);
     } else if (!is_hound) {

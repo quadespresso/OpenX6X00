@@ -270,3 +270,16 @@ test("queued messages permit power changes in RX without unlocking band or ATU c
     assert.equal(D.canSetPower(s, f, true, false, null), false);
   }
 });
+test("a partner's free text (lk): no station for the lane, no sign-off to check the log for", () => {
+  const likely = {t:4, lk:1, c:""}, call = {t:4, lk:0, c:"DL1ABC"};
+  assert.equal(D.laneCall(likely, "DL1ABC? HNY JIM"), null);
+  assert.equal(D.laneCall(likely, "DL1ABC? TNX 73"), null);
+  assert.equal(D.laneCall(call, "ON6URE DL1ABC RR73"), "DL1ABC");
+  assert.equal(D.laneCall({t:3, c:""}, "CQ G4ABC IO91"), "G4ABC");
+  assert.equal(D.signsOff(likely, "DL1ABC? TNX 73"), false);
+  assert.equal(D.signsOff(call, "ON6URE DL1ABC RR73"), true);
+  assert.equal(D.signsOff(call, "ON6URE DL1ABC 73"), true);
+  assert.equal(D.signsOff({t:5, lk:0, c:"ON6URE"}, "DL1ABC ON6URE 73"), true);
+  assert.equal(D.signsOff(call, "ON6URE DL1ABC -05"), false);
+  assert.equal(D.signsOff({t:3, lk:0, c:"G4ABC"}, "CQ G4ABC 73"), false);
+});

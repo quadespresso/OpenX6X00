@@ -142,8 +142,9 @@ tx_worker_rc_t tx_worker_ft8(const ftx_message_t *msg, tx_abort_fn_t abort_check
 
 /* The FT8/FT4/FT2 message as audio, sent by tx_player.c (keying, level, power cap, VFO). FT8 and FT4 lined up with
  * the slot; FT2 from its first sample as soon as it is keyed: it starts before the slot's last decode (audio_worker.c)
- * and must end inside its 3.75 s */
+ * and must end inside its 3.75 s. free_text: the operator's typed text, packed as free text whatever its words */
 tx_worker_rc_t tx_worker_run(const char    *tx_text,
+                             bool           free_text,
                              int32_t        offset_hz,
                              int32_t        audio_sample_rate,
                              float          base_gain_offset,
@@ -154,8 +155,8 @@ tx_worker_rc_t tx_worker_run(const char    *tx_text,
     int            proto     = param_i_get(cfg_ft8_protocol);
     tx_worker_rc_t rc;
 
-    if (!ftx_worker_generate_tx_samples(tx_text, TX_PLAYER_AUDIO_HZ, (uint32_t)audio_sample_rate, &samples,
-                                        &n_samples))
+    if (!ftx_worker_generate_tx_samples_as(tx_text, free_text, TX_PLAYER_AUDIO_HZ, (uint32_t)audio_sample_rate,
+                                           &samples, &n_samples))
         return TX_WORKER_STOPPED;
     if (proto == (int)FTX_PROTOCOL_FT2) {
         tx_info_set_length(ftx_slot_time(proto));

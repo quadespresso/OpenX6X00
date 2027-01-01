@@ -228,11 +228,16 @@ void FTxQsoProcessor::note_partners(const ftx_msg_meta_t *meta) {
 
     while ((it != _partners.end()) && (it->call != call)) ++it;
     if (meta->to_me) {
-        if (it == _partners.end()) {
-            if (_partners.size() >= PARTNERS_MAX) _partners.erase(_partners.begin());
-            _partners.push_back({call, 0.0f, false, 0});
-            it = _partners.end() - 1;
+        /* Heard last at the back: a full list drops its front, the one heard longest ago */
+        Partner p = {call, 0.0f, false, 0};
+        if (it != _partners.end()) {
+            p = *it;
+            _partners.erase(it);
+        } else if (_partners.size() >= PARTNERS_MAX) {
+            _partners.erase(_partners.begin());
         }
+        _partners.push_back(p);
+        it        = _partners.end() - 1;
         it->slots = 0;
         if (meta->freq_hz > 0.0f) {
             it->freq_hz = meta->freq_hz;
@@ -250,13 +255,22 @@ void FTxQsoProcessor::note_partners(const ftx_msg_meta_t *meta) {
 /* Free text ("HNY JIM", no call in it) heard in a partner's slots within FREE_TEXT_HZ of where it was last heard: that
  * station's, if it is the only one (a QSO in progress, one put aside, or a station that sent to us lately). Two or
  * more: nobody's, rather than a guess. A message with a hashed call ("<...>") is not free text */
+/* The slots of the station that sent to us last (a partner), for free text of our own: false with none */
+bool FTxQsoProcessor::partner_odd(bool *odd) const {
+    for (auto it = _partners.rbegin(); it != _partners.rend(); ++it)
+        if (it->freq_hz > 0.0f) {
+            *odd = it->odd;
+            return true;
+        }
+    return false;
+}
+
 void FTxQsoProcessor::likely_sender(const std::string &text, ftx_msg_meta_t *meta) {
     if (meta->call_de[0] || text.empty() || (text.size() > FREE_TEXT_LEN) || (text.find('<') != text.npos)) return;
     if (meta->freq_hz <= 0.0f) return;
-    /* Two calls and no grid ("Q1QQQ K1ABC", a call with the grid left off, which the sequence does not take): a
-     * station's call, not free text */
-    std::vector<std::string> words = split_text(text);
-    if ((words.size() == 2) && ftx_call_valid(words[0].c_str()) && ftx_call_valid(words[1].c_str())) return;
+    /* Words that name stations: two calls and no grid ("Q1QQQ K1ABC", a call with the grid left off, which the
+     * sequence does not take), or CQ, DE or QRZ and a call ("DE W9XYZ"): that station's, not free text */
+    if (ftx_text_names_stations(text.c_str())) return;
 
     std::vector<std::string> calls;
     auto                     add = [&calls](const std::string &call) {
@@ -968,6 +982,10 @@ void ftx_qso_processor_set_hound(FTxQsoProcessor *p, bool on) {
 
 void ftx_qso_processor_set_partner_slots(FTxQsoProcessor *p, int slots) {
     p->set_partner_slots(slots);
+}
+
+bool ftx_qso_processor_partner_odd(FTxQsoProcessor *p, bool *odd) {
+    return p->partner_odd(odd);
 }
 
 void ftx_qso_processor_reset(FTxQsoProcessor *p) {

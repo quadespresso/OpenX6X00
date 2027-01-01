@@ -42,6 +42,20 @@ bool __wrap_tx_player_stream(tx_fill_fn_t fill, void *data, int32_t hz, float ga
     return true;
 }
 
+/* Each message handed to the TX worker, and whether it went packed as free text */
+static char wrapped_tx_text[40];
+static bool wrapped_tx_free;
+static int  wrapped_tx_n;
+tx_worker_rc_t __real_tx_worker_run(const char *text, bool free_text, int32_t offset_hz, int32_t rate, float gain,
+                                    tx_abort_fn_t abort, void *ctx);
+tx_worker_rc_t __wrap_tx_worker_run(const char *text, bool free_text, int32_t offset_hz, int32_t rate, float gain,
+                                    tx_abort_fn_t abort, void *ctx) {
+    snprintf(wrapped_tx_text, sizeof(wrapped_tx_text), "%s", text);
+    wrapped_tx_free = free_text;
+    wrapped_tx_n++;
+    return __real_tx_worker_run(text, free_text, offset_hz, rate, gain, abort, ctx);
+}
+
 bool __wrap_dialog_field_day_log(const qso_log_record_t *r) {
     field_qso_t q = adif_field_qso(r);
     field_station_t st = {0};
@@ -1139,6 +1153,67 @@ static void type_ok(const char *text) {
 }
 
 /* Free text of our own: a press on a partner's free text row, or a hold of Force QSO save; once, in our next slot */
+/* Free text of any words, sent packed as free text, in the latest partner's opposite slots, kept over the sequence
+ * (the branch review's findings) */
+static void free_text_fixes(void) {
+    scenario = "free text: any words, our slots, kept";
+    strcpy(params.callsign.x, "ON6URE");
+    strcpy(params.qth.x, "jo21cv");
+    param_i_set(cfg_ft8_protocol, FTX_PROTOCOL_FT8);
+    param_i_set(cfg_ft8_hold_freq, 0);
+    open_ft8();
+    set_tx_freq(1375);
+    slot_info_t odd = {.odd = true}, even = {.odd = false};
+    on_tick(&odd, true, 0, NULL);
+    add_rx_text(-9, "ON6URE DL1ABC 73", &odd, 1205, 0);   /* the latest partner, in odd slots; no QSO */
+    step();
+    expect(!ftx_qso_processor_has_current(qso), "no QSO in progress");
+
+    simulated_time = 1767395135; /* five seconds into an even slot: the next slot is odd, the partner's */
+    button_force.hold(NULL);
+    type_ok("hny jim");
+    expect(!kb_open && !strcmp(tx_msg.msg, "HNY JIM") && tx_msg.repeats == 1,
+           "\"HNY JIM\" accepted, though ft8_lib would take its words for calls (free_text_any_words)");
+    expect(!tx_odd, "hold: in the slots opposite the latest partner's, not the next slot (free_text_hold_partner_slots)");
+    simulated_time += 26; /* 1 s into the next even slot, ours */
+    int before = wrapped_tx_n;
+    expect(transmit(&even, 1, true) && wrapped_tx_n == before + 1 && wrapped_tx_free &&
+               !strcmp(wrapped_tx_text, "HNY JIM"),
+           "sent packed as free text (free_text_sent_as_free_text)");
+    ft8_window_remote(FT8_RC_STOP, 0, NULL);
+
+    snprintf(tx_msg.msg, sizeof(tx_msg.msg), "DL1ABC ON6URE R-09");
+    tx_msg.repeats = 1;
+    tx_odd         = false;
+    subject_i_set(tx_enabled, true);
+    simulated_time = 1767395135 + 26;
+    before         = wrapped_tx_n;
+    expect(transmit(&even, 1, true) && wrapped_tx_n == before + 1 && !wrapped_tx_free,
+           "a message of the sequence goes as before, not as free text");
+    ft8_window_remote(FT8_RC_STOP, 0, NULL);
+    simulated_time = 0;
+
+    scenario = "free text kept over the sequence";
+    auto_cb(NULL);   /* Auto on */
+    qso_lock();
+    ftx_qso_processor_start_call(qso, "DL1ABC", &tx_msg);
+    tx_odd = false;
+    qso_unlock();
+    add_rx_text(-9, "ON6URE DL1ABC -05", &odd, 1205, 0);
+    step();
+    expect(!strcmp(tx_msg.msg, "DL1ABC ON6URE R-09"), "the sequence answers the report");
+    button_force.hold(NULL);
+    type_ok("tnx 73 gl");
+    expect(!strcmp(tx_msg.msg, "TNX 73 GL"), "free text queued in place of R-09");
+    add_rx_text(-9, "ON6URE DL1ABC RR73", &odd, 1205, 0);
+    step();
+    expect(!strcmp(tx_msg.msg, "TNX 73 GL") && tx_msg.repeats == 1,
+           "the partner's RR73 does not replace the queued free text (free_text_kept)");
+    auto_cb(NULL);   /* Auto off again */
+    ft8_window_remote(FT8_RC_STOP, 0, NULL);
+    close_ft8();
+}
+
 static void free_text_send(void) {
     scenario = "send free text";
     strcpy(params.callsign.x, "ON6URE");
@@ -1581,6 +1656,7 @@ int __wrap_main(void) {
     typed_call_ends_run();
     free_text_rows();
     free_text_send();
+    free_text_fixes();
     swr_stop(true);
     swr_stop(false);
     swr_stops_gatherer();

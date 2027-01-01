@@ -46,6 +46,9 @@ int16_t *ftx_worker_ft8_samples(const ftx_message_t *msg, uint16_t signal_freq, 
 /// @return success flag
 bool ftx_worker_generate_tx_samples(const char *text, const uint16_t signal_freq, const uint32_t sample_rate,
                                     int16_t **samples, uint32_t *n_samples);
+/* The same, free_text: packed as free text whatever its words (the operator's typed text, "HNY JIM") */
+bool ftx_worker_generate_tx_samples_as(const char *text, bool free_text, const uint16_t signal_freq, const uint32_t sample_rate,
+                                    int16_t **samples, uint32_t *n_samples);
 
 /// @brief Process RX audio samples
 /// @param[in] samples audio samples

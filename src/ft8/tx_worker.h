@@ -44,6 +44,7 @@ tx_worker_rc_t tx_worker_ft8(const ftx_message_t *msg, tx_abort_fn_t abort_check
 
 /* Transmit tx_text */
 tx_worker_rc_t tx_worker_run(const char    *tx_text,
+                             bool           free_text,
                              int32_t        offset_hz,
                              int32_t        audio_sample_rate,
                              float          base_gain_offset,

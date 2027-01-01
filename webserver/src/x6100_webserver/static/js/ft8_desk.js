@@ -293,6 +293,18 @@ const Ft8Desk = (function() {
     };
   }
 
+  // The station a decoded row names on the band lane. A partner's free text (lk: its sender only inferred) names
+  // none: its second word is "HNY" or "73", not a call.
+  function laneCall(r, msg) {
+    if (r.lk) return null;
+    return r.c || msg.split(" ")[1] || msg;
+  }
+  // A row to us or from us ending the exchange (73, RR73): a hint to read the log. A partner's free text ending in
+  // 73 ("TNX 73") is not one.
+  function signsOff(r, msg) {
+    return !r.lk && (r.t === 4 || r.t === 5) && /(?:^|\s)(?:73|RR73)\s*$/.test(msg);
+  }
+
   function loggedContact(r,contactDay,bandForHz) {
     if(!r || typeof r!=="object")return null;
     const field=k=>typeof r[k]==="string" ? r[k].trim().toUpperCase() : "";
@@ -329,7 +341,7 @@ const Ft8Desk = (function() {
     return (a.minute || b.minute) ? Math.floor(a.sec/60)===Math.floor(b.sec/60) : Math.abs(a.sec-b.sec)<=4;
   }
 
-  return {PROTOS, powerLimit, canSetPower, signalGrade, matches, tuneState, baseCall, logWatcher, loggedContact, contactKey, adifSelection, sameContact,
+  return {PROTOS, powerLimit, canSetPower, signalGrade, matches, tuneState, baseCall, logWatcher, laneCall, signsOff, loggedContact, contactKey, adifSelection, sameContact,
           presets, path, mhz, forecast, forecastTime, conditionsFrame, RETRIES, queueInfo, age, activity, meter, blocked, navigator, GROUPS, GROUP_BANDS};
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = Ft8Desk;
