@@ -1118,6 +1118,96 @@ static void free_text_rows(void) {
     close_ft8();
 }
 
+static bool box_open_empty(void) {
+    const char *ph = lv_textarea_get_placeholder_text(textarea_window_text());
+    return kb_open && !textarea_window_get()[0] && ph && !strcmp(ph, "e.g. TNX 73 GL");
+}
+
+static void type_ok(const char *text) {
+    textarea_window_set(text);
+    lv_event_send(textarea_window_text(), LV_EVENT_READY, NULL);
+    step();
+}
+
+/* Free text of our own: a press on a partner's free text row, or a hold of Force QSO save; once, in our next slot */
+static void free_text_send(void) {
+    scenario = "send free text";
+    strcpy(params.callsign.x, "ON6URE");
+    strcpy(params.qth.x, "jo21cv");
+    param_i_set(cfg_ft8_protocol, FTX_PROTOCOL_FT8);
+    param_i_set(cfg_ft8_hold_freq, 0);
+    open_ft8();
+    set_tx_freq(1375);
+    cell_data_t row = {.cell_type = CELL_RX_TO_ME, .odd = true,
+                       .meta = {.call_de = "DL1ABC", .type = FXT_MSG_TYPE_OTHER, .freq_hz = 1205, .to_me = true,
+                                .free_text = true, .likely = true}};
+    list_pressed(&row);
+    expect(box_open_empty(), "row press opens an empty box with its hint");
+    expect(!tx_msg.msg[0] && !ftx_qso_processor_has_current(qso), "no QSO started by the press");
+    const char *bad[] = {"tnx!", "1234567890ABCD", "", "CQ DL1ABC"};
+    for (size_t i = 0; i < ARRAY_SIZE(bad); i++) {
+        type_ok(bad[i]);
+        expect(kb_open && !tx_msg.msg[0] && !subject_i_get(tx_enabled), "bad free text refused, box stays");
+    }
+    simulated_time = 1767395135; /* five seconds into an even slot */
+    type_ok("tnx 73 gl");
+    expect_list_focus();
+    expect(!kb_open && !strcmp(tx_msg.msg, "TNX 73 GL") && tx_msg.repeats == 1, "queued once, upper case");
+    expect(subject_i_get(tx_enabled) && tx_odd && params.ft8_tx_freq.x == 1375, "TX armed, next slot, offset kept");
+    ftx_message_t msg;
+    expect(ftx_encode_text(&msg, NULL, tx_msg.msg) == FTX_MESSAGE_RC_OK &&
+               ftx_message_get_type(&msg) == FTX_MESSAGE_TYPE_FREE_TEXT,
+           "goes out as free text");
+    slot_info_t slot = {.odd = true};
+    simulated_time += 11;
+    int before = simulated_tx;
+    expect(transmit(&slot, 1, true) && simulated_tx == before + 1, "free text reaches the waveform player");
+    ft8_window_remote(FT8_RC_STOP, 0, NULL);
+    simulated_time = 0;
+
+    key(FT_PAGE); /* page 2: F5 is Force QSO save */
+    hold_key(FT_TX_CALL);
+    expect(kb_open && !strcmp(textarea_window_get(), "TNX 73 GL"), "hold Force QSO save: the last text again");
+    textarea_window_cancel();
+    expect(!kb_open && !tx_msg.msg[0], "cancel sends nothing");
+
+    snprintf(tx_msg.msg, sizeof(tx_msg.msg), "DL1ABC ON6URE R-09");
+    tx_msg.repeats = 6;
+    button_force.hold(NULL);
+    type_ok("73 GL");
+    expect(!strcmp(tx_msg.msg, "73 GL") && tx_msg.repeats == 1, "free text replaces the queued QSO message");
+    ft8_window_remote(FT8_RC_STOP, 0, NULL);
+
+    scenario = "free text refused";
+    sending = true;
+    button_force.hold(NULL);
+    expect(!kb_open, "not while sending");
+    sending = false;
+    hound_cb(NULL);
+    list_pressed(&row);
+    expect(!kb_open, "not in Hound");
+    hound_cb(NULL);
+    params.callsign.x[0] = '\0';
+    button_force.hold(NULL);
+    expect(!kb_open, "not without our callsign");
+    strcpy(params.callsign.x, "ON6URE");
+    button_auto.hold(NULL);
+    button_tx_cq.press(NULL);
+    assert(gatherer == GATHER_RUNNING);
+    list_pressed(&row);
+    button_force.hold(NULL);
+    expect(!kb_open && gatherer == GATHER_RUNNING, "not during a run, which goes on (free_text_refused_during_run)");
+    assert(fixture_command("stop", NULL));
+    step();
+    close_ft8();
+    param_i_set(cfg_ft8_protocol, FTX_PROTOCOL_FT2);
+    open_ft8();
+    button_force.hold(NULL);
+    expect(!kb_open, "not in FT2");
+    close_ft8();
+    param_i_set(cfg_ft8_protocol, FTX_PROTOCOL_FT8);
+}
+
 static void typed_call_ends_run(void) {
     scenario = "typed call during a Gatherer run";
     open_ft8();
@@ -1477,6 +1567,7 @@ int __wrap_main(void) {
     typed_call();
     typed_call_ends_run();
     free_text_rows();
+    free_text_send();
     swr_stop(true);
     swr_stop(false);
     swr_stops_gatherer();

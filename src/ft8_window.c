@@ -252,6 +252,7 @@ static void list_pressed(const cell_data_t *cd);
 static bool modifier_typed(void);
 static bool freq_typed(void);
 static bool call_typed(void);
+static void force_hold_cb(button_data_t *btn);
 static bool kb_cancel_cb(void);
 static void kb_close(void);
 
@@ -2235,7 +2236,7 @@ static button_data_t button_page_2  = {.type = BTN_TEXT, .label = "(FT8 2:5)", .
 static button_data_t button_auto    = {.type = BTN_TEXT_FN, .label_fn = auto_label, .press = auto_cb, .hold = gather_cb};
 static button_data_t button_hold    = {.type = BTN_TEXT_FN, .label_fn = hold_label, .press = hold_cb};
 static button_data_t button_retries = {.type = BTN_TEXT_FN, .label_fn = retries_label, .press = retries_cb};
-static button_data_t button_force   = {.type = BTN_TEXT, .label = "Force QSO\nsave", .press = force_save_cb};
+static button_data_t button_force   = {.type = BTN_TEXT, .label = "Force QSO\nsave", .press = force_save_cb, .hold = force_hold_cb};
 
 static button_data_t button_page_3  = {.type = BTN_TEXT, .label = "(FT8 3:5)", .press = button_next_page_cb, .next = &page_4, .prev = &page_2};
 static button_data_t button_mode    = {.type = BTN_TEXT_FN, .label_fn = mode_label, .press = mode_cb};
@@ -2355,6 +2356,79 @@ static bool call_typed(void) {
     return true;
 }
 
+/* ---- free text of our own ("TNX 73 GL"): a press on a partner's free text row, or a hold of Force QSO save ---- */
+
+static char free_text_last[14];     /* the last one sent, this session */
+
+/* Why free text cannot go now, NULL when it can. A run keeps the transmitter: stop it first */
+static const char *free_text_refused(void) {
+    if (sending) return "Not while sending";
+    if (!params.callsign.x[0]) return "Call sign required";
+    if (hound_on) return "Free text: not in Hound";
+    if (is_ft2()) return "Free text: FT8 and FT4 only";
+    if (run_active()) return "Free text: stop the run first";
+    return NULL;
+}
+
+/* Checked, then queued once in our next slot at the TX offset, in place of a queued message; TX armed. False: *why
+ * says what to show. The box and (later) the browser call it */
+static bool free_text_queue(const char *text, const char **why) {
+    char out[sizeof(free_text_last)];
+
+    if (!ftx_free_text_normalize(text, out)) {
+        *why = "Free text: up to 13 of A-Z 0-9 + - . / ? and space";
+        return false;
+    }
+    qso_lock();
+    if ((*why = free_text_refused())) {
+        qso_unlock();
+        return false;
+    }
+    strcpy(tx_msg.msg, out);
+    tx_msg.repeats = 1;
+    tx_odd         = first_tx_slot_odd();
+    first_reply    = false;
+    tx_gen++;
+    qso_unlock();
+    strcpy(free_text_last, out);
+    subject_i_set(cq_enabled, false);
+    subject_i_set(tx_enabled, true);
+    return true;
+}
+
+/* OK in the box: nothing filtered as typed, the whole entry checked (a wrong one stays, with the reason) */
+static bool free_text_typed(void) {
+    char        text[64];
+    const char *why;
+
+    snprintf(text, sizeof(text), "%s", textarea_window_get());
+    if (!free_text_queue(text, &why)) {
+        msg_schedule_text_fmt("%s", why);
+        return false;
+    }
+    kb_close();
+    msg_schedule_text_fmt("Next TX: %s", free_text_last);
+    return true;
+}
+
+static void free_text_open(void) {
+    if (kb_open) return;
+    const char *why = free_text_refused();
+    if (why) {
+        msg_schedule_text_fmt("%s", why);
+        return;
+    }
+    lv_group_remove_obj(table_view_obj());
+    textarea_window_open_w_label(free_text_typed, kb_cancel_cb, "Text: ");
+    lv_textarea_set_placeholder_text(textarea_window_text(), "e.g. TNX 73 GL");
+    if (free_text_last[0]) textarea_window_set(free_text_last);
+    kb_open = true;
+}
+
+static void force_hold_cb(button_data_t *btn) {
+    free_text_open();
+}
+
 /* ---- the list ---- */
 
 /* Manual and automatic answers use the same decode, repeats and TX parity.
@@ -2376,6 +2450,12 @@ static bool answer_row(const cell_data_t *cd, bool browser) {
     if (!cd || cd->cell_type == CELL_TX_MSG || cd->cell_type == CELL_RX_INFO || cd->cell_type == CELL_START_QSO ||
         cd->cell_type == CELL_SLOT_SEP) {   /* a slot's line: no station (in Hound it said "Select the Fox's CQ") */
         msg_schedule_text_fmt("What should I do about it?");
+        return false;
+    }
+
+    /* A partner's free text: an answer of ours in free text, not a QSO with its station */
+    if (cd->meta.likely) {
+        if (!browser) free_text_open();
         return false;
     }
 
