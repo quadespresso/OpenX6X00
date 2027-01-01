@@ -370,6 +370,20 @@ TX timing value maybe. Host test tools/hw_x6200: the real hw_x6200.c and control
   the start), at low power and at 8 W, SSB and CW: the pulse gone, smaller, or as it was. As it was: register 32 is
   not the cause, and it stays at Xiegu's value.
 
+## FT8/FT4: free text, tied to the QSO and sent (on a radio)
+
+A partner's free text after a QSO ("HNY JIM") shows as "DL1ABC? HNY JIM", a message to us, when it comes in that
+station's slots within 25 Hz of where it was heard and only one recent partner fits (src/ft8/qso.cpp,
+`likely_sender`); a press on that row or a hold of Force QSO save sends our own, once (src/ft8_window.c,
+`free_text_queue`). Host tests: tools/ft8_qso (`free_text`, `free_text_input`), tools/ft8_tiles, tools/ft8_focus
+(`free_text_rows`, `free_text_send`).
+
+- **On the air, 20 m FT8 and FT4**: a QSO, then the other station's free text after its RR73 or 73: the row with its
+  call and "?", red, under Show: CQ; a free text from a station on another offset stays unnamed.
+- **Sent**: "TNX 73 GL" from the row and from the hold, seen as `TNX 73 GL` in WSJT-X on another station, at the TX
+  offset, once; the box refusing "HNY!", and in Hound, FT2 and during a run.
+- **The look**: the row in RF.Guru, Outdoor and 1bit; the browser panel's list showing it (its code is unchanged).
+
 ## FT8/FT4/FT2: answer other stations' CQs by themselves (when not worked yet)
 
 Asked 2026-10-24. Today Auto answers the stations that call *you*, also while you call CQ (what
