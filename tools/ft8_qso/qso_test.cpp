@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "auto_answer.h"
+#include "msg_encode.h"
 #include "qso.h"
 
 #define ME     "Q1QQQ"
@@ -118,6 +119,20 @@ static ftx_msg_meta_t rx_at(const char *text, int snr, float freq_hz) {
     ftx_qso_processor_add_rx_text(qso, text, snr, &meta, &tx);
     say("    rx %-28s%5.0f Hz %s%s\n", text, freq_hz, strcmp(was, tx.msg) ? "next: " : "",
         strcmp(was, tx.msg) ? tx.msg : "");
+    return meta;
+}
+
+/* A decode heard at freq_hz in a slot of parity odd, as add_rx_text in ft8_window.c gives it (meta.odd) */
+static ftx_msg_meta_t rx_par(const char *text, int snr, float freq_hz, bool odd) {
+    ftx_msg_meta_t meta = {};
+    char           was[sizeof(tx.msg)];
+
+    meta.freq_hz = freq_hz;
+    meta.odd     = odd;
+    snprintf(was, sizeof(was), "%s", tx.msg);
+    ftx_qso_processor_add_rx_text(qso, text, snr, &meta, &tx);
+    say("    rx %-28s%5.0f Hz %s %s%s%s\n", text, freq_hz, odd ? "odd " : "even", meta.likely ? "likely " : "",
+        meta.likely ? meta.call_de : "", strcmp(was, tx.msg) ? " (next changed)" : "");
     return meta;
 }
 
@@ -1577,7 +1592,9 @@ static void cb_calls(void) {
     slot_end();
     check(logged_once(CB_A, "", -5, -10, false), "logged at its RR73");
     m = rx_at(ME " -05", -10, 1500);
-    check(!m.to_me && !m.free_text, "free text \"" ME " -05\" is no CB QSO's with an amateur call of ours");
+    check(m.type == FXT_MSG_TYPE_OTHER && m.likely && logs_of(CB_A) == 1,
+          "free text \"" ME " -05\" is no CB QSO's step with an amateur call of ours: only likely " CB_A "'s (%s)",
+          m.call_de);
 }
 
 /* ---- The QTH in our answers ------------------------------------------------------------------------------------ */
@@ -1946,6 +1963,212 @@ static void typed_call(void) {
     check(!ftx_qso_processor_start_call(qso, "W1AW", &tx) && !tx.msg[0], "no call without our own callsign");
 }
 
+/* ---- Free text: its likely sender, a QSO partner heard near it in its own slots ----------------------------- */
+
+static void slot_ends(int n) {
+    for (int i = 0; i < n; i++) slot_end();
+}
+
+/* We answer call's CQ heard at hz in slots of parity odd: its report, our R-report, its RR73 (logged), our 73. Returns
+ * right after its RR73's decode, before that slot's end: the slot ends counted from there */
+static void work(const char *call, float hz, bool odd) {
+    char text[40];
+
+    snprintf(text, sizeof(text), "CQ %s IN80", call);
+    ftx_msg_meta_t cq = rx_par(text, -10, hz, odd);
+    slot_end();
+    press(cq);
+    our_slot();
+    snprintf(text, sizeof(text), ME " %s -05", call);
+    rx_par(text, -10, hz, odd);
+    slot_end();
+    our_slot();
+    snprintf(text, sizeof(text), ME " %s RR73", call);
+    rx_par(text, -10, hz, odd);
+}
+
+static bool likely_from(const ftx_msg_meta_t &m, const char *call) {
+    return m.likely && m.free_text && m.to_me && m.type == FXT_MSG_TYPE_OTHER && !strcmp(m.call_de, call);
+}
+
+static bool no_sender(const ftx_msg_meta_t &m) {
+    return !m.likely && !m.call_de[0] && !m.to_me;
+}
+
+static void free_text(void) {
+    begin("Free text after the 73: its likely sender is the station just worked (attributes_after_73)");
+    work("A1AAA", 1200, true);
+    slot_end();
+    our_slot();
+    char before[sizeof(tx.msg)];
+    snprintf(before, sizeof(before), "%s", tx.msg);
+    ftx_msg_meta_t m = rx_par("HNY JIM", -10, 1210, true);
+    check(likely_from(m, "A1AAA"), "\"HNY JIM\" 10 Hz from A1AAA in its slot: likely A1AAA (%s)", m.call_de);
+    check(!strcmp(before, tx.msg) && logged.size() == 1, "nothing queued, nothing logged again");
+
+    begin("Free text in the other parity: no sender (wrong_parity)");
+    work("A1AAA", 1200, true);
+    slot_end();
+    m = rx_par("HNY JIM", -10, 1210, false);
+    check(no_sender(m), "even slot, A1AAA sends in odd ones: no sender (%s)", m.call_de);
+
+    begin("Free text 30 Hz off: no sender (too_far)");
+    work("A1AAA", 1200, true);
+    slot_end();
+    m = rx_par("HNY JIM", -10, 1230, true);
+    check(no_sender(m), "30 Hz from A1AAA: no sender (%s)", m.call_de);
+
+    begin("A partner that calls CQ again has moved on (moved_on_partner_is_dropped)");
+    work("A1AAA", 1200, true);
+    slot_end();
+    our_slot();
+    rx_par("CQ A1AAA IN80", -10, 1200, true);
+    slot_end();
+    our_slot();
+    m = rx_par("HNY JIM", -10, 1200, true);
+    check(no_sender(m), "after its CQ: no sender (%s)", m.call_de);
+
+    begin("A partner that answers another station has moved on (moved_on_partner_is_dropped)");
+    work("A1AAA", 1200, true);
+    slot_end();
+    our_slot();
+    rx_par("B2BBB A1AAA -05", -10, 1200, true);
+    m = rx_par("HNY JIM", -10, 1205, true);
+    check(no_sender(m), "after its report to B2BBB: no sender (%s)", m.call_de);
+
+    begin("The 5 minutes: 19 slot ends after its last message to us, not 20 (expires)");
+    work("A1AAA", 1200, true);
+    slot_ends(19);
+    m = rx_par("HNY JIM", -10, 1200, true);
+    check(likely_from(m, "A1AAA"), "19 slot ends: likely A1AAA (%s)", m.call_de);
+    slot_end();
+    m = rx_par("HNY JIM", -10, 1200, true);
+    check(no_sender(m), "20 slot ends: no sender (%s)", m.call_de);
+
+    begin("Its RR73 again keeps it and starts the 5 minutes over (repeat_rr73_keeps)");
+    work("A1AAA", 1200, true);
+    slot_ends(19);
+    rx_par(ME " A1AAA RR73", -10, 1200, true);
+    slot_ends(19);
+    m = rx_par("HNY JIM", -10, 1200, true);
+    check(likely_from(m, "A1AAA"), "19 slot ends after its repeated RR73: likely A1AAA (%s)", m.call_de);
+    check(logged.size() == 1, "logged once (%zu)", logged.size());
+
+    begin("A free text taken for it does not start the 5 minutes over (free_text_does_not_refresh)");
+    work("A1AAA", 1200, true);
+    slot_ends(10);
+    m = rx_par("HNY JIM", -10, 1200, true);
+    check(likely_from(m, "A1AAA"), "10 slot ends: likely A1AAA");
+    slot_ends(8);
+    m = rx_par("HNY 73", -10, 1200, true);
+    check(likely_from(m, "A1AAA"), "18 slot ends: likely A1AAA");
+    slot_ends(3);
+    m = rx_par("GL", -10, 1200, true);
+    check(no_sender(m), "21 slot ends: no sender (%s)", m.call_de);
+
+    begin("FT4's 5 minutes: 40 slots (set_partner_slots)");
+    ftx_qso_processor_set_partner_slots(qso, 40);
+    work("A1AAA", 1200, true);
+    slot_ends(39);
+    m = rx_par("HNY JIM", -10, 1200, true);
+    check(likely_from(m, "A1AAA"), "39 slot ends with 40 set: likely A1AAA (%s)", m.call_de);
+    slot_end();
+    m = rx_par("HNY JIM", -10, 1200, true);
+    check(no_sender(m), "40 slot ends: no sender (%s)", m.call_de);
+
+    begin("Two partners near it in the same parity: no sender rather than a guess (two_matches_no_sender)");
+    work("A1AAA", 1200, true);
+    slot_end();
+    our_slot();
+    work("B2BBB", 1215, true);
+    slot_end();
+    our_slot();
+    m = rx_par("HNY JIM", -10, 1208, true);
+    check(no_sender(m), "8 Hz from A1AAA and 7 from B2BBB: no sender (%s)", m.call_de);
+    m = rx_par("HNY JIM", -10, 1228, true);
+    check(likely_from(m, "B2BBB"), "13 Hz from B2BBB, 28 from A1AAA: likely B2BBB (%s)", m.call_de);
+
+    begin("Free text during the QSO: its station's, the QSO goes on (current_qso_partner)");
+    {
+        ftx_msg_meta_t cq = rx_par("CQ A1AAA IN80", -10, 1200, true);
+        slot_end();
+        press(cq);
+        our_slot();
+        rx_par(ME " A1AAA -05", -10, 1200, true);
+        slot_end();
+        our_slot();
+        m = rx_par("TNX FER CALL", -10, 1205, true);
+        check(likely_from(m, "A1AAA"), "free text mid-QSO: likely A1AAA (%s)", m.call_de);
+        slot_end();
+        our_slot();
+        rx_par(ME " A1AAA RR73", -10, 1200, true);
+        slot_end();
+        check(logged_once("A1AAA", "IN80", -5, -10, false), "its RR73 logs it once");
+    }
+
+    begin("Free text with our call in it (\"" ME " TNX\"): the partner's too (own_call_free_text_attributes)");
+    work("A1AAA", 1200, true);
+    slot_end();
+    our_slot();
+    m = rx_par(ME " TNX", -10, 1200, true);
+    check(likely_from(m, "A1AAA"), "\"" ME " TNX\" at A1AAA's offset: likely A1AAA (%s)", m.call_de);
+
+    begin("A QSO dropped, not logged: its station is a partner all the same (dropped_qso_partner)");
+    {
+        ftx_msg_meta_t cq = rx_par("CQ A1AAA IN80", -10, 1200, true);
+        slot_end();
+        press(cq);
+        our_slot();
+        rx_par(ME " A1AAA -05", -10, 1200, true);
+        int ends = 0;
+        for (int i = 0; i < 6; i++) {
+            slot_end();
+            our_slot();
+            ends += 2;
+        }
+        m = rx_par("HNY JIM", -10, 1200, true);
+        check(logged.empty() && likely_from(m, "A1AAA"), "%d slot ends after its report: likely A1AAA (%s)", ends,
+              m.call_de);
+    }
+
+    begin("No QSO at all: free text has no sender, as before");
+    m = rx_par("HNY ALL", -10, 1200, true);
+    check(no_sender(m), "no partner: no sender");
+}
+
+/* ---- Free text typed by the operator (ftx_free_text_normalize) --------------------------------------------- */
+
+static bool normalized(const char *in, const char *want) {
+    char out[14];
+    return ftx_free_text_normalize(in, out) && !strcmp(out, want);
+}
+
+static bool refused(const char *in) {
+    char out[14];
+    return !ftx_free_text_normalize(in, out);
+}
+
+static void free_text_input(void) {
+    printf("Free text typed: checked, upper-cased, trimmed\n");
+    check(normalized("tnx 73 gl", "TNX 73 GL"), "\"tnx 73 gl\" goes as \"TNX 73 GL\"");
+    check(normalized(" HNY 73 ", "HNY 73"), "\" HNY 73 \" trimmed");
+    check(normalized("hny 73 to all", "HNY 73 TO ALL"), "13 characters");
+    check(normalized("73 DE Q1/P?", "73 DE Q1/P?"), "+ - . / ? allowed");
+    check(refused(""), "empty refused");
+    check(refused("   "), "spaces only refused");
+    check(refused("1234567890ABCD"), "14 characters refused");
+    check(refused("HNY!"), "! refused");
+    check(refused("73, GL"), ", refused");
+    check(refused("CQ A1AAA"), "a standard message (CQ A1AAA) refused: free text only");
+
+    ftx_message_t msg;
+    char          decoded[FTX_MAX_MESSAGE_LENGTH];
+    check(ftx_encode_text(&msg, NULL, "TNX 73 GL") == FTX_MESSAGE_RC_OK &&
+              ftx_message_get_type(&msg) == FTX_MESSAGE_TYPE_FREE_TEXT &&
+              ftx_message_decode(&msg, NULL, decoded) == FTX_MESSAGE_RC_OK && !strcmp(decoded, "TNX 73 GL"),
+          "\"TNX 73 GL\" goes out as free text and decodes back (%s)", decoded);
+}
+
 int main(int argc, char **argv) {
     verbose = argc > 1 && !strcmp(argv[1], "-v");
     good_paths();
@@ -1966,6 +2189,8 @@ int main(int argc, char **argv) {
     no_call_press();
     story_228();
     story_400();
+    free_text();
+    free_text_input();
     ftx_qso_processor_delete(qso);
     printf("FT8 QSO %s: %d of %d cases\n", good == cases ? "OK" : "FAILED", good, cases);
     return good == cases ? 0 : 1;

@@ -29,6 +29,11 @@ typedef struct {
     /* A CB station's free text to us, "1AT106 -07" (WSJT-CB sends its reports, RR73 and 73 to another CB call so):
      * call_de is the station of the QSO it was taken for, not a call the message names. No spot of it */
     bool           free_text;
+    /* In: the slot the decode came in is an odd one (the caller sets it, as freq_hz) */
+    bool           odd;
+    /* Free text with no call in it, taken for the QSO partner heard near it in its own slots: call_de is that
+     * station's, inferred (free_text and to_me set too). No spot, no map, no answer of the sequence */
+    bool           likely;
 } ftx_msg_meta_t;
 
 typedef struct {
@@ -59,11 +64,13 @@ class Candidate {
     Candidate(std::string remote_callsign);
     void set_grid(std::string grid);
     void set_report(int report);
-    void set_msg_type(ftx_msg_type_t msg_type, float freq_hz = 0.0f);
+    void set_msg_type(ftx_msg_type_t msg_type, float freq_hz = 0.0f, bool odd = false);
     void set_local_snr(int snr);
     void set_rcvd_snr(int snr);
     bool match_callsign(std::string callsign);
     bool heard_near(float freq_hz);
+    bool heard_at(float freq_hz, bool odd);
+    void set_moved_on();
     const std::string &callsign() const;
     bool signing_off();
     bool is_over();
@@ -97,6 +104,8 @@ class Candidate {
     ftx_tx_settings_t _tx{};
     int            _out_snr;        /* the report in it, the one logged: one made since may never go */
     float          _freq_hz=0.0f;   /* the audio frequency its station was last heard on, 0 not known */
+    bool           _odd=false;      /* the parity of the slots its station sends in, with _freq_hz */
+    bool           _moved_on=false; /* its station was heard sending to another one, or CQ, since its last message to us */
 };
 
 class FTxQsoProcessor {
@@ -126,6 +135,8 @@ class FTxQsoProcessor {
     void set_max_repeats(int);
     void set_is_pota(is_pota_cb_t);
     void set_hound(bool on);
+    /// @brief Slot ends a station that sent to us stays a likely sender of free text after that message (5 minutes)
+    void set_partner_slots(int slots);
     /// @brief A message of ours is keyed: a QSO whose report it is stays, also when the operator moves on meanwhile.
     /// One of sent() and not_sent() follows
     void sending(std::string text);
@@ -157,6 +168,17 @@ class FTxQsoProcessor {
     std::string   _gave_way;            /* the logged QSO a caller took over in this slot: back if its station sends */
     bool          _hound = false;       /* Hound mode: our messages are Hound's, not the sequence's */
 
+    /* The stations that sent to us lately, for their free text after the QSO ("HNY JIM" after a 73): one goes once
+     * heard sending to another station or CQ, or _partner_slots slot ends after its last message to us */
+    struct Partner {
+        std::string call;
+        float       freq_hz;
+        bool        odd;
+        int         slots;
+    };
+    std::vector<Partner> _partners;
+    int                  _partner_slots = 20;
+
     ftx_msg_type_t _last_rx_type;
     Candidate     *_next_candidate = NULL;
     Candidate     *_cur_candidate  = NULL;
@@ -164,6 +186,9 @@ class FTxQsoProcessor {
      * the oldest first */
     std::vector<Candidate *> _aside;
 
+    void        parse_rx_text(std::string text, const int snr, ftx_msg_meta_t *meta, ftx_tx_msg_t *tx_msg);
+    void        note_partners(const ftx_msg_meta_t *meta);
+    void        likely_sender(const std::string &text, ftx_msg_meta_t *meta);
     Candidate **get_candidate_to_update(std::string call_de);
     bool        cb_pair(std::string call);
     Candidate  *cb_sender(float freq_hz);
@@ -205,6 +230,8 @@ extern void ftx_qso_processor_start_new_slot(FTxQsoProcessor *p);
 extern void ftx_qso_processor_reset(FTxQsoProcessor *p);
 /* Hound on or off: no current QSO, the ones put aside still logged at their late message */
 extern void ftx_qso_processor_set_hound(FTxQsoProcessor *p, bool on);
+/* Slot ends a station that sent to us stays a likely sender of free text: 5 minutes of slots (20 FT8, 40 FT4) */
+extern void ftx_qso_processor_set_partner_slots(FTxQsoProcessor *p, int slots);
 extern void ftx_qso_processor_start_qso(FTxQsoProcessor *p, const ftx_msg_meta_t *meta, ftx_tx_msg_t *tx_msg);
 /* Can we encode an opening message to this other station? Leaves the sequence alone. */
 extern bool ftx_qso_processor_can_call(FTxQsoProcessor *p, const char *call);
