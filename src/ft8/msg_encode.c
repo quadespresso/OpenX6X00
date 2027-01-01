@@ -100,3 +100,20 @@ ftx_message_rc_t ftx_encode_text(ftx_message_t *msg, ftx_callsign_hash_interface
     if (rc == FTX_MESSAGE_RC_OK && ftx_message_get_type(msg) == FTX_MESSAGE_TYPE_FREE_TEXT) return encode_free(msg, text);
     return rc;
 }
+
+/* The free text characters FT8 and FT4 carry, as WSJT-X's Tx5 takes them */
+#define FREE_TEXT_CHARS " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./?"
+
+bool ftx_free_text_normalize(const char *in, char out[14]) {
+    while (*in == ' ') in++;
+    size_t n = strlen(in);
+    while (n && in[n - 1] == ' ') n--;
+    if (n == 0 || n > 13) return false;
+    for (size_t i = 0; i < n; i++) out[i] = in[i] >= 'a' && in[i] <= 'z' ? in[i] - 'a' + 'A' : in[i];
+    out[n] = '\0';
+    if (strspn(out, FREE_TEXT_CHARS) != n) return false;
+
+    /* What the operator typed goes as free text: one that packs as another message (CQ A1AAA) is not */
+    ftx_message_t msg;
+    return ftx_encode_text(&msg, NULL, out) == FTX_MESSAGE_RC_OK && ftx_message_get_type(&msg) == FTX_MESSAGE_TYPE_FREE_TEXT;
+}

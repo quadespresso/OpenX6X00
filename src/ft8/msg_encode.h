@@ -33,6 +33,10 @@ bool ftx_call_is_standard(const char *call);
  * WSJT-X packs them. The message is zeroed first */
 ftx_message_rc_t ftx_encode_text(ftx_message_t *msg, ftx_callsign_hash_interface_t *hash_if, const char *text);
 
+/* Free text the operator typed: out is it upper-cased, without spaces before or after. True when that is 1 to 13 of
+ * A-Z 0-9 + - . / ? and space, and goes out as free text (not as a message of another type, "CQ A1AAA") */
+bool ftx_free_text_normalize(const char *in, char out[14]);
+
 #ifdef __cplusplus
 }
 #endif
