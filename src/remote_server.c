@@ -1384,8 +1384,9 @@ static atomic_bool log_pending;     /* an answer waits to go out */
 static void ft8_row_line(char *buf, size_t n, uint32_t id, const cell_data_t *cd) {
     size_t k = snprintf(buf, n, "ft8r {\"id\":%u,\"t\":%d,\"x\":", id, (int)cd->cell_type);
     k += json_str(buf + k, n - k, cd->text);
-    k += snprintf(buf + k, n - k, ",\"c\":");
-    k += json_str(buf + k, n - k, cd->meta.call_de);
+    /* A partner's free text: its sender only inferred (qso.h), no station to reply to or put on the map; lk says so */
+    k += snprintf(buf + k, n - k, ",\"lk\":%d,\"c\":", cd->meta.likely);
+    k += json_str(buf + k, n - k, cd->meta.likely ? "" : cd->meta.call_de);
     k += snprintf(buf + k, n - k, ",\"g\":");
     k += json_str(buf + k, n - k, cd->meta.grid);
     k += snprintf(buf + k, n - k, ",\"f\":%d,\"snr\":%d,\"me\":%d,\"w\":%d,\"d\":%d,\"p\":%d,\"odd\":%d,\"k\":",

@@ -252,6 +252,7 @@ static void list_pressed(const cell_data_t *cd);
 static bool modifier_typed(void);
 static bool freq_typed(void);
 static bool call_typed(void);
+static void force_hold_cb(button_data_t *btn);
 static bool kb_cancel_cb(void);
 static void kb_close(void);
 
@@ -1079,6 +1080,8 @@ static void decoder_start(void) {
                                                 param_i_get(cfg_ft8_max_repeats));
 
     ftx_qso_processor_set_is_pota(p, pota_spotted);
+    /* A station that sent to us stays a likely sender of free text for 5 minutes of slots: 20 FT8, 40 FT4 */
+    ftx_qso_processor_set_partner_slots(p, (int)(300.0f / ftx_slot_time(cur_proto()) + 0.5f));
     ftx_qso_processor_set_auto(p, param_i_get(cfg_ft8_auto));     /* the setting, not qso.cpp's default (on) */
     /* A call like KF0QGT/6Y answers in the type 4 form, with the hash of it kept for the calls to us */
     ftx_qso_processor_set_local_standard(p, !params.callsign.x[0] || ftx_call_is_standard(params.callsign.x));
@@ -2233,7 +2236,7 @@ static button_data_t button_page_2  = {.type = BTN_TEXT, .label = "(FT8 2:5)", .
 static button_data_t button_auto    = {.type = BTN_TEXT_FN, .label_fn = auto_label, .press = auto_cb, .hold = gather_cb};
 static button_data_t button_hold    = {.type = BTN_TEXT_FN, .label_fn = hold_label, .press = hold_cb};
 static button_data_t button_retries = {.type = BTN_TEXT_FN, .label_fn = retries_label, .press = retries_cb};
-static button_data_t button_force   = {.type = BTN_TEXT, .label = "Force QSO\nsave", .press = force_save_cb};
+static button_data_t button_force   = {.type = BTN_TEXT, .label = "Force QSO\nsave", .press = force_save_cb, .hold = force_hold_cb};
 
 static button_data_t button_page_3  = {.type = BTN_TEXT, .label = "(FT8 3:5)", .press = button_next_page_cb, .next = &page_4, .prev = &page_2};
 static button_data_t button_mode    = {.type = BTN_TEXT_FN, .label_fn = mode_label, .press = mode_cb};
@@ -2353,6 +2356,93 @@ static bool call_typed(void) {
     return true;
 }
 
+/* ---- free text of our own ("TNX 73 GL"): a press on a partner's free text row, or a hold of Force QSO save ---- */
+
+static char free_text_last[14];     /* the last one sent, this session */
+static int  free_text_odd = -1;     /* the box's: our slots when it answers a partner's row, -1 to choose */
+/* Queued and not yet sent, under qso_mux: sent packed as free text while tx_msg is still it, and kept over the
+ * sequence's answer to the partner meanwhile (its repeated RR73) */
+static char free_text_queued[14];
+
+/* Why free text cannot go now, NULL when it can. A run keeps the transmitter: stop it first */
+static const char *free_text_refused(void) {
+    if (sending) return "Not while sending";
+    if (!params.callsign.x[0]) return "Call sign required";
+    if (hound_on) return "Free text: not in Hound";
+    if (is_ft2()) return "Free text: FT8 and FT4 only";
+    if (run_active()) return "Free text: stop the run first";
+    return NULL;
+}
+
+/* Checked, then queued once at the TX offset, in place of a queued message; TX armed. odd: our slots (an answer to a
+ * partner's row goes in the slots opposite its); -1: the QSO's, or with none the next slot. False: *why says what to
+ * show. The box and (later) the browser call it */
+static bool free_text_queue(const char *text, int odd, const char **why) {
+    char out[sizeof(free_text_last)];
+
+    switch (ftx_free_text_check(text, out)) {
+        case FTX_FREE_TEXT_OK: break;
+        case FTX_FREE_TEXT_EMPTY: *why = "Free text: type a message"; return false;
+        case FTX_FREE_TEXT_LONG: *why = "Free text: 13 characters at most"; return false;
+        case FTX_FREE_TEXT_CHARS: *why = "Free text: A-Z 0-9 + - . / ? and space only"; return false;
+        case FTX_FREE_TEXT_CALLS: *why = "Free text: that names a station; answer its row"; return false;
+    }
+    qso_lock();
+    if ((*why = free_text_refused())) {
+        qso_unlock();
+        return false;
+    }
+    strcpy(tx_msg.msg, out);
+    strcpy(free_text_queued, out);
+    tx_msg.repeats = 1;
+    bool partner_odd;
+    if (odd >= 0) tx_odd = odd;
+    /* the slots opposite the station that sent to us last: a QSO just ended and set aside is still heard there */
+    else if (ftx_qso_processor_partner_odd(qso, &partner_odd)) tx_odd = !partner_odd;
+    else if (!ftx_qso_processor_has_current(qso)) tx_odd = first_tx_slot_odd();
+    first_reply    = false;
+    tx_gen++;
+    qso_unlock();
+    strcpy(free_text_last, out);
+    subject_i_set(cq_enabled, false);
+    subject_i_set(tx_enabled, true);
+    return true;
+}
+
+/* OK in the box: nothing filtered as typed, the whole entry checked (a wrong one stays, with the reason) */
+static bool free_text_typed(void) {
+    char        text[64];
+    const char *why;
+
+    snprintf(text, sizeof(text), "%s", textarea_window_get());
+    if (!free_text_queue(text, free_text_odd, &why)) {
+        msg_schedule_text_fmt("%s", why);
+        return false;
+    }
+    kb_close();
+    msg_schedule_text_fmt("Next TX: %s", free_text_last);
+    return true;
+}
+
+static void free_text_open(int odd) {
+    if (kb_open) return;
+    const char *why = free_text_refused();
+    if (why) {
+        msg_schedule_text_fmt("%s", why);
+        return;
+    }
+    lv_group_remove_obj(table_view_obj());
+    textarea_window_open_w_label(free_text_typed, kb_cancel_cb, "Text: ");
+    lv_textarea_set_placeholder_text(textarea_window_text(), "e.g. TNX 73 GL");
+    if (free_text_last[0]) textarea_window_set(free_text_last);
+    free_text_odd = odd;
+    kb_open       = true;
+}
+
+static void force_hold_cb(button_data_t *btn) {
+    free_text_open(-1);
+}
+
 /* ---- the list ---- */
 
 /* Manual and automatic answers use the same decode, repeats and TX parity.
@@ -2374,6 +2464,12 @@ static bool answer_row(const cell_data_t *cd, bool browser) {
     if (!cd || cd->cell_type == CELL_TX_MSG || cd->cell_type == CELL_RX_INFO || cd->cell_type == CELL_START_QSO ||
         cd->cell_type == CELL_SLOT_SEP) {   /* a slot's line: no station (in Hound it said "Select the Fox's CQ") */
         msg_schedule_text_fmt("What should I do about it?");
+        return false;
+    }
+
+    /* A partner's free text: an answer of ours in free text, not a QSO with its station */
+    if (cd->meta.likely) {
+        if (!browser) free_text_open(!cd->odd);
         return false;
     }
 
@@ -2565,7 +2661,7 @@ static void set_country(cell_data_t *row, const char *call) {
  * its row unless Show CQ hides it */
 static void add_rx_text(int16_t snr, const char *text, const slot_info_t *slot, float freq_hz, float time_sec) {
     bool           odd  = slot->odd;
-    ftx_msg_meta_t meta = {.freq_hz = freq_hz, .time_sec = time_sec};  /* call_de stays "" for unknown messages */
+    ftx_msg_meta_t meta = {.freq_hz = freq_hz, .time_sec = time_sec, .odd = odd};  /* call_de "" for unknown ones */
     ftx_tx_msg_t   ignored;
     char           was[sizeof(tx_msg.msg)];
     ui_job_t       j = {0};
@@ -2575,6 +2671,12 @@ static void add_rx_text(int16_t snr, const char *text, const slot_info_t *slot, 
     snprintf(was, sizeof(was), "%s", tx_msg.msg);
     int done = done_n;
     ftx_qso_processor_add_rx_text(qso, text, snr, &meta, hound_on ? &ignored : &tx_msg);
+    /* The operator's free text, queued and not sent, stays: the sequence's answer (to a repeated RR73, say) does not
+     * take its place */
+    if (!hound_on && free_text_queued[0] && !strcmp(was, free_text_queued) && strcmp(tx_msg.msg, was)) {
+        strcpy(tx_msg.msg, was);
+        tx_msg.repeats = 1;
+    }
 
     if (aa_active() && !answer_taken && meta.type == FTX_MSG_TYPE_CQ && meta.call_de[0])
         ft8_aa_heard(&meta);
@@ -2638,8 +2740,10 @@ static void add_rx_text(int16_t snr, const char *text, const slot_info_t *slot, 
         row.worked_type = qso_log_search_worked(
             meta.call_de, proto()->log_mode, qso_log_freq_to_band(radio_qso(cparam_i_get(cfg_fg_freq)).tx_hz));
     row.pota = meta.call_de[0] && (!strncmp(text, "CQ POTA ", 8) || pota_spotted(meta.call_de));
-    snprintf(row.text, sizeof(row.text), "%s %s", slot_time, text);
-    if (parsed) set_country(&row, meta.call_de);
+    /* A partner's free text: its sender is inferred (qso.h), "DL1ABC? HNY JIM" */
+    if (meta.likely) snprintf(row.text, sizeof(row.text), "%s %s? %s", slot_time, meta.call_de, text);
+    else snprintf(row.text, sizeof(row.text), "%s %s", slot_time, text);
+    if (parsed || meta.likely) set_country(&row, meta.call_de);
     else row.flag = -1;
     if (station_qth()[0] && meta.grid[0]) {
         double lat, lon;
@@ -2827,7 +2931,11 @@ static bool transmit(const slot_info_t *slot, float sec, bool first) {
 
     uint16_t offset = params.ft8_tx_freq.x;
     ftx_tx_settings_t tx = {radio_tx_freq() + offset, tx_player_power()};
-    tx_worker_rc_t rc = tx_worker_run(out.msg, offset, AUDIO_PLAY_RATE, base_gain_offset, tx_stopped_cb, &deadline);
+    qso_lock();
+    bool free_text = free_text_queued[0] && !strcmp(out.msg, free_text_queued);   /* the operator's, as typed */
+    qso_unlock();
+    tx_worker_rc_t rc = tx_worker_run(out.msg, free_text, offset, AUDIO_PLAY_RATE, base_gain_offset, tx_stopped_cb,
+                                      &deadline);
 
     /* It counts for the message that went out, not for one the operator chose meanwhile. One too late into its slot
      * to key (the clock stepped since the slot's tick, a long last decode) did not go: its repeat is kept */
@@ -2835,6 +2943,7 @@ static bool transmit(const slot_info_t *slot, float sec, bool first) {
     sending = false;
     /* A rejected retry must leave the last transmitted report's settings intact. */
     if (rc == TX_WORKER_SENT) {
+        if (free_text) free_text_queued[0] = '\0';
         if (is_hound) hound_tx = tx;
         else ftx_qso_processor_sent(qso, out.msg, tx);
     } else if (!is_hound) {

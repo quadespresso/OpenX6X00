@@ -7,6 +7,8 @@
 /* A CB station's free text belongs to the QSO whose station was last heard this near it: a station keeps its audio
  * frequency through a QSO, and two signals nearer than this overlap (an FT8 signal is 50 Hz wide) */
 #define FREE_TEXT_HZ 25.0f
+#define PARTNERS_MAX 16     /* stations that sent to us kept for their free text at most, the oldest goes */
+#define FREE_TEXT_LEN 13    /* free text: 13 characters at most; a longer message the sequence does not know is not one */
 
 #include <cmath>
 
@@ -54,10 +56,14 @@ void Candidate::set_report(int report) {
     _rcvd_snr = report;
 }
 
-void Candidate::set_msg_type(ftx_msg_type_t msg_type, float freq_hz) {
+void Candidate::set_msg_type(ftx_msg_type_t msg_type, float freq_hz, bool odd) {
     _last_rx_type = msg_type;
     _quiet_slots = 0;
-    if (freq_hz > 0.0f) _freq_hz = freq_hz;
+    _moved_on = false;
+    if (freq_hz > 0.0f) {
+        _freq_hz = freq_hz;
+        _odd     = odd;
+    }
     if ((msg_type == FTX_MSG_TYPE_CQ) || (msg_type == FTX_MSG_TYPE_GRID) || (msg_type == FTX_MSG_TYPE_REPORT))
         _ended = false;     // begun again: a call, a grid or a report goes on until its own end
 }
@@ -77,6 +83,15 @@ bool Candidate::match_callsign(std::string callsign) {
 /* Its station was last heard within FREE_TEXT_HZ of freq_hz (both known) */
 bool Candidate::heard_near(float freq_hz) {
     return freq_hz > 0.0f && _freq_hz > 0.0f && std::fabs(freq_hz - _freq_hz) <= FREE_TEXT_HZ;
+}
+
+/* Its station was last heard within FREE_TEXT_HZ of freq_hz in slots of parity odd, and has not moved on since */
+bool Candidate::heard_at(float freq_hz, bool odd) {
+    return !_moved_on && _odd == odd && heard_near(freq_hz);
+}
+
+void Candidate::set_moved_on() {
+    _moved_on = true;
 }
 
 const std::string &Candidate::callsign() const {
@@ -195,7 +210,91 @@ static bool is_unknown_call(const std::string &call) {
     return call == "...";
 }
 
+/* A decode: the sequence's step, then what it tells of the stations that sent to us (note_partners), or the likely
+ * sender of free text (likely_sender) */
 void FTxQsoProcessor::add_rx_text(std::string text, const int snr, ftx_msg_meta_t *meta, ftx_tx_msg_t *tx_msg) {
+    meta->likely = false;
+    parse_rx_text(text, snr, meta, tx_msg);
+    if (meta->free_text) return;    // a CB station's, its QSO's already: no message of its own
+    if ((meta->type != FXT_MSG_TYPE_OTHER) && meta->call_de[0]) note_partners(meta);
+    else likely_sender(text, meta);
+}
+
+/* A message with the sender's call: one to us keeps its station a partner (its offset, its parity, the 5 minutes from
+ * now); one to another station or CQ says it has moved on, its free text no longer ours */
+void FTxQsoProcessor::note_partners(const ftx_msg_meta_t *meta) {
+    std::string call = meta->call_de;
+    auto        it   = _partners.begin();
+
+    while ((it != _partners.end()) && (it->call != call)) ++it;
+    if (meta->to_me) {
+        /* Heard last at the back: a full list drops its front, the one heard longest ago */
+        Partner p = {call, 0.0f, false, 0};
+        if (it != _partners.end()) {
+            p = *it;
+            _partners.erase(it);
+        } else if (_partners.size() >= PARTNERS_MAX) {
+            _partners.erase(_partners.begin());
+        }
+        _partners.push_back(p);
+        it        = _partners.end() - 1;
+        it->slots = 0;
+        if (meta->freq_hz > 0.0f) {
+            it->freq_hz = meta->freq_hz;
+            it->odd     = meta->odd;
+        }
+        return;
+    }
+    if (it != _partners.end()) _partners.erase(it);
+    if ((_cur_candidate != NULL) && _cur_candidate->match_callsign(call)) _cur_candidate->set_moved_on();
+    if ((_next_candidate != NULL) && _next_candidate->match_callsign(call)) _next_candidate->set_moved_on();
+    for (auto candidate : _aside)
+        if (candidate->match_callsign(call)) candidate->set_moved_on();
+}
+
+/* Free text ("HNY JIM", no call in it) heard in a partner's slots within FREE_TEXT_HZ of where it was last heard: that
+ * station's, if it is the only one (a QSO in progress, one put aside, or a station that sent to us lately). Two or
+ * more: nobody's, rather than a guess. A message with a hashed call ("<...>") is not free text */
+/* The slots of the station that sent to us last (a partner), for free text of our own: false with none */
+bool FTxQsoProcessor::partner_odd(bool *odd) const {
+    for (auto it = _partners.rbegin(); it != _partners.rend(); ++it)
+        if (it->freq_hz > 0.0f) {
+            *odd = it->odd;
+            return true;
+        }
+    return false;
+}
+
+void FTxQsoProcessor::likely_sender(const std::string &text, ftx_msg_meta_t *meta) {
+    if (meta->call_de[0] || text.empty() || (text.size() > FREE_TEXT_LEN) || (text.find('<') != text.npos)) return;
+    if (meta->freq_hz <= 0.0f) return;
+    /* Words that name stations: two calls and no grid ("Q1QQQ K1ABC", a call with the grid left off, which the
+     * sequence does not take), or CQ, DE or QRZ and a call ("DE W9XYZ"): that station's, not free text */
+    if (ftx_text_names_stations(text.c_str())) return;
+
+    std::vector<std::string> calls;
+    auto                     add = [&calls](const std::string &call) {
+        for (auto &c : calls)
+            if (c == call) return;
+        calls.push_back(call);
+    };
+
+    if ((_cur_candidate != NULL) && _cur_candidate->heard_at(meta->freq_hz, meta->odd)) add(_cur_candidate->callsign());
+    if ((_next_candidate != NULL) && _next_candidate->heard_at(meta->freq_hz, meta->odd))
+        add(_next_candidate->callsign());
+    for (auto candidate : _aside)
+        if (candidate->heard_at(meta->freq_hz, meta->odd)) add(candidate->callsign());
+    for (auto &p : _partners)
+        if ((p.freq_hz > 0.0f) && (p.odd == meta->odd) && (std::fabs(meta->freq_hz - p.freq_hz) <= FREE_TEXT_HZ))
+            add(p.call);
+    if (calls.size() != 1 || calls[0].size() >= sizeof(meta->call_de)) return;
+    strcpy(meta->call_de, calls[0].c_str());
+    meta->likely    = true;
+    meta->free_text = true;
+    meta->to_me     = true;
+}
+
+void FTxQsoProcessor::parse_rx_text(std::string text, const int snr, ftx_msg_meta_t *meta, ftx_tx_msg_t *tx_msg) {
     meta->type = FXT_MSG_TYPE_OTHER;
     meta->local_snr = snr;
     meta->to_me = false;
@@ -295,7 +394,7 @@ void FTxQsoProcessor::process_grid(ftx_msg_meta_t *meta, std::vector<std::string
         meta->to_me = true;
         auto candidate_to_update = get_candidate_to_update(call_de);
         if (candidate_to_update != NULL) {
-            (*candidate_to_update)->set_msg_type(meta->type, meta->freq_hz);
+            (*candidate_to_update)->set_msg_type(meta->type, meta->freq_hz, meta->odd);
             (*candidate_to_update)->set_local_snr(snr);
             (*candidate_to_update)->set_grid(grid);
             if ((*candidate_to_update == _cur_candidate) && _auto) {
@@ -318,7 +417,7 @@ void FTxQsoProcessor::process_report(ftx_msg_meta_t *meta, std::vector<std::stri
         meta->to_me = true;
         auto candidate_to_update = get_candidate_to_update(call_de);
         if (candidate_to_update != NULL) {
-            (*candidate_to_update)->set_msg_type(meta->type, meta->freq_hz);
+            (*candidate_to_update)->set_msg_type(meta->type, meta->freq_hz, meta->odd);
             (*candidate_to_update)->set_local_snr(snr);
             (*candidate_to_update)->set_rcvd_snr(rcvd_snr);
             if ((*candidate_to_update == _cur_candidate) && _auto) {
@@ -341,7 +440,7 @@ void FTxQsoProcessor::process_r_report(ftx_msg_meta_t *meta, std::vector<std::st
         meta->to_me = true;
         if (((_cur_candidate != NULL) && (_cur_candidate->match_callsign(call_de))) || take_back(call_de) ||
             take_up(call_de)) {
-            _cur_candidate->set_msg_type(meta->type, meta->freq_hz);
+            _cur_candidate->set_msg_type(meta->type, meta->freq_hz, meta->odd);
             _cur_candidate->set_local_snr(snr);
             _cur_candidate->set_rcvd_snr(rcvd_snr);
             save_current();
@@ -351,7 +450,7 @@ void FTxQsoProcessor::process_r_report(ftx_msg_meta_t *meta, std::vector<std::st
             }
         } else if (Candidate *aside = find_aside(call_de)) {
             /* A QSO we moved on from (we called CQ), another in progress: logged now, not answered */
-            aside->set_msg_type(meta->type, meta->freq_hz);
+            aside->set_msg_type(meta->type, meta->freq_hz, meta->odd);
             aside->set_local_snr(snr);
             aside->set_rcvd_snr(rcvd_snr);
             aside->save_qso(_save_qso_cb, true);
@@ -368,7 +467,7 @@ void FTxQsoProcessor::process_rr73(ftx_msg_meta_t *meta, std::vector<std::string
     if (call_to == _local_callsign) {
         meta->to_me = true;
         if (((_cur_candidate != NULL) && (_cur_candidate->match_callsign(call_de))) || take_back(call_de)) {
-            _cur_candidate->set_msg_type(meta->type, meta->freq_hz);
+            _cur_candidate->set_msg_type(meta->type, meta->freq_hz, meta->odd);
             _cur_candidate->set_local_snr(snr);
             save_current();
             if (_auto) {
@@ -377,7 +476,7 @@ void FTxQsoProcessor::process_rr73(ftx_msg_meta_t *meta, std::vector<std::string
             }
         } else if (Candidate *aside = find_aside(call_de)) {
             /* A QSO we moved on from: logged now, no 73 for it */
-            aside->set_msg_type(meta->type, meta->freq_hz);
+            aside->set_msg_type(meta->type, meta->freq_hz, meta->odd);
             aside->set_local_snr(snr);
             aside->save_qso(_save_qso_cb, true);
         }
@@ -410,7 +509,7 @@ void FTxQsoProcessor::process_73(ftx_msg_meta_t *meta, std::vector<std::string> 
                 _cur_candidate = NULL;
             }
         } else if (Candidate *aside = find_aside(call_de)) {
-            aside->set_msg_type(meta->type, meta->freq_hz);    // its wait for a call again starts over, as at its other messages
+            aside->set_msg_type(meta->type, meta->freq_hz, meta->odd);    // its wait for a call again starts over, as at its other messages
             aside->save_qso(_save_qso_cb, true);
         }
     }
@@ -494,7 +593,15 @@ void FTxQsoProcessor::sent(std::string text, ftx_tx_settings_t tx) {
     for (auto candidate : _aside) candidate->sent(text, tx);
 }
 
+void FTxQsoProcessor::set_partner_slots(int slots) {
+    _partner_slots = slots;
+}
+
 void FTxQsoProcessor::start_new_slot() {
+    for (auto it = _partners.begin(); it != _partners.end();) {
+        if (++it->slots >= _partner_slots) it = _partners.erase(it);
+        else ++it;
+    }
     _cur_fresh = false;
     _gave_way.clear();
     for (auto it = _aside.begin(); it != _aside.end();) {
@@ -526,6 +633,7 @@ void FTxQsoProcessor::reset() {
 
 void FTxQsoProcessor::clear() {
     reset();
+    _partners.clear();
     for (auto candidate : _aside) delete candidate;
     _aside.clear();
 }
@@ -658,7 +766,7 @@ void FTxQsoProcessor::start_qso(const ftx_msg_meta_t *meta, ftx_tx_msg_t *tx_msg
     }
     get_or_create_cur_candidate(meta->call_de);
     _cur_candidate->set_local_snr(meta->local_snr);
-    _cur_candidate->set_msg_type(type, meta->freq_hz);
+    _cur_candidate->set_msg_type(type, meta->freq_hz, meta->odd);
 
     tx_msg->repeats = _max_repeats;
     switch (type) {
@@ -870,6 +978,14 @@ void ftx_qso_processor_start_new_slot(FTxQsoProcessor *p) {
 
 void ftx_qso_processor_set_hound(FTxQsoProcessor *p, bool on) {
     p->set_hound(on);
+}
+
+void ftx_qso_processor_set_partner_slots(FTxQsoProcessor *p, int slots) {
+    p->set_partner_slots(slots);
+}
+
+bool ftx_qso_processor_partner_odd(FTxQsoProcessor *p, bool *odd) {
+    return p->partner_odd(odd);
 }
 
 void ftx_qso_processor_reset(FTxQsoProcessor *p) {

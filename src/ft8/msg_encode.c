@@ -100,3 +100,41 @@ ftx_message_rc_t ftx_encode_text(ftx_message_t *msg, ftx_callsign_hash_interface
     if (rc == FTX_MESSAGE_RC_OK && ftx_message_get_type(msg) == FTX_MESSAGE_TYPE_FREE_TEXT) return encode_free(msg, text);
     return rc;
 }
+
+/* The free text characters FT8 and FT4 carry, as WSJT-X's Tx5 takes them */
+#define FREE_TEXT_CHARS " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./?"
+
+ftx_message_rc_t ftx_encode_free_text(ftx_message_t *msg, const char *text) {
+    return encode_free(msg, text);
+}
+
+/* The words name stations: two calls ("K1ABC W9XYZ", with a report or an end after them or not), or CQ, DE or QRZ and
+ * a call ("CQ DL1ABC", "DE W9XYZ"; "CQ DX K1ABC"). WSJT-X sends those as standard messages, and so would we */
+bool ftx_text_names_stations(const char *text) {
+    char w[3][16];
+    int  n = sscanf(text, "%15s %15s %15s", w[0], w[1], w[2]);
+
+    if (n < 2) return false;
+    if (ftx_call_valid(w[0]) && ftx_call_valid(w[1])) return true;
+    if (!strcmp(w[0], "CQ") || !strcmp(w[0], "DE") || !strcmp(w[0], "QRZ"))
+        return ftx_call_valid(w[1]) || (n == 3 && !strcmp(w[0], "CQ") && ftx_call_valid(w[2]));
+    return false;
+}
+
+ftx_free_text_rc_t ftx_free_text_check(const char *in, char out[14]) {
+    while (*in == ' ') in++;
+    size_t n = strlen(in);
+    while (n && in[n - 1] == ' ') n--;
+    out[0] = '\0';
+    if (n == 0) return FTX_FREE_TEXT_EMPTY;
+    if (n > 13) return FTX_FREE_TEXT_LONG;
+    for (size_t i = 0; i < n; i++) out[i] = in[i] >= 'a' && in[i] <= 'z' ? in[i] - 'a' + 'A' : in[i];
+    out[n] = '\0';
+    if (strspn(out, FREE_TEXT_CHARS) != n) return FTX_FREE_TEXT_CHARS;
+    /* Any other words go as free text, packed as such when sent (ftx_encode_free_text) */
+    return ftx_text_names_stations(out) ? FTX_FREE_TEXT_CALLS : FTX_FREE_TEXT_OK;
+}
+
+bool ftx_free_text_normalize(const char *in, char out[14]) {
+    return ftx_free_text_check(in, out) == FTX_FREE_TEXT_OK;
+}

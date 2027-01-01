@@ -313,6 +313,32 @@ static void countries(void) {
     check(!ft8_worked_has("DL"), "cleared");
 }
 
+/* A partner's free text ("HNY JIM", its sender inferred): no change to the tiles. A logged station's tile does not go
+ * red again, and a station not heard yet gets none */
+static void likely_free_text(void) {
+    uint32_t now = 1000000;
+
+    ft8_heard_clear();
+    cell_data_t rr73 = row(CELL_RX_TO_ME, "A1AAA", FTX_MSG_TYPE_RR73, -10, 1200);
+    ft8_heard_add(&rr73, now);
+    ft8_heard_logged("A1AAA");
+    const ft8_heard_t *st = find("A1AAA", true, now);
+    bool called = st && st->called, logged = st && st->logged;
+
+    cell_data_t hny = row(CELL_RX_TO_ME, "A1AAA", FXT_MSG_TYPE_OTHER, -9, 1205);
+    hny.meta.likely = hny.meta.free_text = true;
+    ft8_heard_add(&hny, now + 15000);
+    st = find("A1AAA", true, now + 15000);
+    check(st && st->called == called && st->logged == logged && st->cd.meta.type == FTX_MSG_TYPE_RR73 &&
+              !ft8_heard_calls_you(st, now + 15000),
+          "a partner's free text leaves its logged tile as it was, not red");
+
+    cell_data_t other = row(CELL_RX_TO_ME, "B2BBB", FXT_MSG_TYPE_OTHER, -9, 1500);
+    other.meta.likely = other.meta.free_text = true;
+    ft8_heard_add(&other, now + 15000);
+    check(!find("B2BBB", true, now + 15000), "free text of a station not heard yet adds no tile");
+}
+
 int main(void) {
     slot_start();
     red_a_minute();
@@ -321,6 +347,7 @@ int main(void) {
     order_and_tags();
     sixty_four();
     countries();
+    likely_free_text();
     printf("ft8_tiles: %d cases, %d wrong\n", cases, bad);
     return bad != 0;
 }

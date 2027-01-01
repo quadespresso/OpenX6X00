@@ -175,8 +175,8 @@ Baseband shows which base the radio runs.
 
 #### OpenX6X00's own X6200 base
 
-OpenX6X00's current X6200 base is **1.2.4-rfg9**. The previous release,
-1.2.4-rfg3, is still available. See
+OpenX6X00's current X6200 base is **1.2.4-rfg10**. The previous release,
+1.2.4-rfg9, is still available. See
 [The X6200's base firmware](#the-x6200s-base-firmware) for how to get and
 write either release.
 
@@ -4513,7 +4513,7 @@ back. Hold **F1** on page 1 to go straight to page 5.
 | Page | F1 | F2 | F3 | F4 | F5 |
 |---|---|---|---|---|---|
 | 1 operate | Page | AA CQ (tap to answer the strongest CQ once, hold for auto, tap to stop) | TX CQ (tap to call once, hold for auto, tap to stop) | Show: All / CQ (hold for the For you strip) | TX Call (hold to type a callsign) |
-| 2 the QSO | Page | Auto (hold for Gatherer) | Hold Freq | Retries | Force QSO save |
+| 2 the QSO | Page | Auto (hold for Gatherer) | Hold Freq | Retries | Force QSO save (hold for Free text) |
 | 3 the band | Page | Mode: FT8 / FT4 / FT2 | Freq: Preset / 14.091 | Hound: Off / On | Power |
 | 4 tools | Page | CQ Modifier | Time Sync | Live Map (hold for Log Map) | [Ext tune](#tune-for-an-external-tuner) |
 | 5 | Page | View: Traffic / Tiles | For you | CQ rows: Edge / Filled | CQ limit |
@@ -4584,6 +4584,19 @@ back. Hold **F1** on page 1 to go straight to page 5.
   for another message. If nobody calls, it sends your CQ again in your
   next slot. If a caller goes quiet, the usual Retries apply to your
   report before CQ resumes. Gatherer never answers other stations' CQs.
+- **Free text**. A message with no call in it ("HNY JIM", "TNX 73 GL") sent
+  by the station of a QSO of yours, in its own slots and within 25 Hz of
+  where it was heard, shows as a message to you with its call and a
+  question mark: "DL1ABC? HNY JIM". The call is the radio's guess, the
+  message names none. A station counts for 5 minutes after its last
+  message to you, or until it calls CQ or another station; when two fit,
+  neither is named. Other free text shows only under Show: All, grey, as
+  before. To send one of your own, press that row, or hold **Force QSO
+  save** on page 2 at any time: type up to 13 of A-Z, 0-9, space and
+  + - . / ?, then OK. It goes once, in your next slot, at your TX offset,
+  in place of any message queued, and arms TX Call. The box shows the
+  last text you sent until the radio restarts. Not while transmitting, in
+  Hound, in FT2 or while AA CQ, TX CQ or Gatherer runs.
 - Set **CQ limit** on page 5 before starting. The choices are 5, 10, 15
   (default), 30 or 60 minutes and **Off** for unlimited operation. The
   clock starts at TX CQ and runs across contacts. At the limit the radio

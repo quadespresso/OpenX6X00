@@ -776,7 +776,7 @@ function startFt8Mobile(call, grid) {
     }
     if (!past && r.t === 1) { const call = /with (\S+)/i.exec(msg); if (call && ft8.qso && !ft8.cq) focus(call[1]); }
     if (!past && r.t === 5) lastTxMsg = msg;
-    if (!past && (r.t === 4 || r.t === 5) && /(?:^|\s)(?:73|RR73)\s*$/.test(msg)) requestLogCheck();
+    if (!past && D.signsOff(r, msg)) requestLogCheck();
     if (r.t >= 2 && r.t <= 4) {
       r.msg = msg;
       insert(dec,message(r,t,msg,past));
@@ -788,7 +788,8 @@ function startFt8Mobile(call, grid) {
         map.heard(r.c,r.g,cls,{k:r.k,d:r.d,snr:r.snr,row:r});
         if (t) {
           const s = slotMs(t);
-          (slotCalls[s] = slotCalls[s] || []).push({c:r.c || msg.split(" ")[1] || msg, f:r.f,col:COL[cls]});
+          const call = D.laneCall(r, msg);
+          if (call) (slotCalls[s] = slotCalls[s] || []).push({c:call, f:r.f,col:COL[cls]});
           Object.keys(slotCalls).forEach(k => { if (+k < s - 600000) delete slotCalls[k]; });
         }
       }

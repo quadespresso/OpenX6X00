@@ -278,8 +278,14 @@ int16_t *ftx_worker_ft8_samples(const ftx_message_t *msg, uint16_t signal_freq, 
 
 bool ftx_worker_generate_tx_samples(const char *text, const uint16_t signal_freq, const uint32_t sample_rate,
                                     int16_t **samples, uint32_t *n_samples) {
+    return ftx_worker_generate_tx_samples_as(text, false, signal_freq, sample_rate, samples, n_samples);
+}
+
+bool ftx_worker_generate_tx_samples_as(const char *text, bool free_text, const uint16_t signal_freq,
+                                       const uint32_t sample_rate, int16_t **samples, uint32_t *n_samples) {
     ftx_message_t    msg;
-    ftx_message_rc_t rc = ftx_encode_text(&msg, &hash_if, text);   /* zeroes msg; "<W1ABC> KF0QGT/6Y" as type 4 */
+    /* zeroes msg; "<W1ABC> KF0QGT/6Y" as type 4; typed free text as free text, "HNY JIM" not two hashed calls */
+    ftx_message_rc_t rc = free_text ? ftx_encode_free_text(&msg, text) : ftx_encode_text(&msg, &hash_if, text);
 
     if (rc != FTX_MESSAGE_RC_OK) {
         LV_LOG_ERROR("Cannot parse message %i", rc);
