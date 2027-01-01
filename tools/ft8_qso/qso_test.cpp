@@ -2131,6 +2131,15 @@ static void free_text(void) {
               m.call_de);
     }
 
+    begin("Two calls, no grid (\"" ME " K1ABC\"): a call, not free text (two_calls_not_free_text)");
+    work("A1AAA", 1200, true);
+    slot_end();
+    our_slot();
+    m = rx_par(ME " K1ABC", -10, 1200, true);
+    check(!m.likely && strcmp(m.call_de, "A1AAA"), "\"" ME " K1ABC\" at A1AAA's offset: not A1AAA's (%s)", m.call_de);
+    m = rx_par("W9XYZ K1ABC", -10, 1200, true);
+    check(!m.likely, "\"W9XYZ K1ABC\" at A1AAA's offset: not A1AAA's (%s)", m.call_de);
+
     begin("No QSO at all: free text has no sender, as before");
     m = rx_par("HNY ALL", -10, 1200, true);
     check(no_sender(m), "no partner: no sender");

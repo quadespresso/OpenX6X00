@@ -253,6 +253,10 @@ void FTxQsoProcessor::note_partners(const ftx_msg_meta_t *meta) {
 void FTxQsoProcessor::likely_sender(const std::string &text, ftx_msg_meta_t *meta) {
     if (meta->call_de[0] || text.empty() || (text.size() > FREE_TEXT_LEN) || (text.find('<') != text.npos)) return;
     if (meta->freq_hz <= 0.0f) return;
+    /* Two calls and no grid ("Q1QQQ K1ABC", a call with the grid left off, which the sequence does not take): a
+     * station's call, not free text */
+    std::vector<std::string> words = split_text(text);
+    if ((words.size() == 2) && ftx_call_valid(words[0].c_str()) && ftx_call_valid(words[1].c_str())) return;
 
     std::vector<std::string> calls;
     auto                     add = [&calls](const std::string &call) {

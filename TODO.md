@@ -382,7 +382,7 @@ station's slots within 25 Hz of where it was heard and only one recent partner f
   call and "?", red, under Show: CQ; a free text from a station on another offset stays unnamed.
 - **Sent**: "TNX 73 GL" from the row and from the hold, seen as `TNX 73 GL` in WSJT-X on another station, at the TX
   offset, once; the box refusing "HNY!", and in Hound, FT2 and during a run.
-- **The look**: the row in RF.Guru, Outdoor and 1bit; the browser panel's list showing it (its code is unchanged).
+- **The look**: the row in RF.Guru, Outdoor and 1bit; the browser panel's list showing it as a plain row (no call, "lk":1: no reply button, no map marker).
 
 ## FT8/FT4/FT2: answer other stations' CQs by themselves (when not worked yet)
 

@@ -15,3 +15,8 @@ void fixture_status(char *buf, size_t size) {
 uint32_t fixture_last_id(void) {
     return ft8_ids;
 }
+
+/* The line the panel pages get for a row */
+void fixture_row_line(char *buf, size_t n, const cell_data_t *cd) {
+    ft8_row_line(buf, n, 1, cd);
+}

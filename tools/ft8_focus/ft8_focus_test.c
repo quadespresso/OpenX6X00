@@ -330,6 +330,7 @@ static void check_display(void) {
 bool fixture_command(const char *command, const char *arg);
 void fixture_status(char *buf, size_t size);
 uint32_t fixture_last_id(void);
+void fixture_row_line(char *buf, size_t n, const cell_data_t *cd);
 
 static void bands(void) {
     scenario = "browser presets";
@@ -1115,6 +1116,14 @@ static void free_text_rows(void) {
     add_rx_text(-9, "GL", &even, 1205, 0);
     step();
     expect(lv_table_get_row_cnt(table_view_obj()) == rows, "free text in the other parity: not the partner's");
+    cell_data_t likely = {.cell_type = CELL_RX_TO_ME, .odd = true, .flag = -1,
+                          .meta = {.call_de = "DL1ABC", .type = FXT_MSG_TYPE_OTHER, .to_me = true, .free_text = true,
+                                   .likely = true}};
+    snprintf(likely.text, sizeof(likely.text), "12:00:15 DL1ABC? HNY JIM");
+    char line[512];
+    fixture_row_line(line, sizeof(line), &likely);
+    expect(strstr(line, "\"c\":\"\"") && strstr(line, "\"lk\":1") && strstr(line, "DL1ABC? HNY JIM"),
+           "browser row: no call to reply to or map, marked likely, the text as on the radio");
     close_ft8();
 }
 
@@ -1153,13 +1162,14 @@ static void free_text_send(void) {
     type_ok("tnx 73 gl");
     expect_list_focus();
     expect(!kb_open && !strcmp(tx_msg.msg, "TNX 73 GL") && tx_msg.repeats == 1, "queued once, upper case");
-    expect(subject_i_get(tx_enabled) && tx_odd && params.ft8_tx_freq.x == 1375, "TX armed, next slot, offset kept");
+    expect(subject_i_get(tx_enabled) && tx_odd == !row.odd && params.ft8_tx_freq.x == 1375,
+           "TX armed in our slots, not the partner's, offset kept");
     ftx_message_t msg;
     expect(ftx_encode_text(&msg, NULL, tx_msg.msg) == FTX_MESSAGE_RC_OK &&
                ftx_message_get_type(&msg) == FTX_MESSAGE_TYPE_FREE_TEXT,
            "goes out as free text");
-    slot_info_t slot = {.odd = true};
-    simulated_time += 11;
+    slot_info_t slot = {.odd = false};
+    simulated_time += 26; /* 1 s into the next even slot, ours */
     int before = simulated_tx;
     expect(transmit(&slot, 1, true) && simulated_tx == before + 1, "free text reaches the waveform player");
     ft8_window_remote(FT8_RC_STOP, 0, NULL);
@@ -1173,8 +1183,11 @@ static void free_text_send(void) {
 
     snprintf(tx_msg.msg, sizeof(tx_msg.msg), "DL1ABC ON6URE R-09");
     tx_msg.repeats = 6;
+    simulated_time = 1767395135; /* five seconds into an even slot, no QSO: the next slot */
     button_force.hold(NULL);
     type_ok("73 GL");
+    expect(tx_odd, "hold with no QSO: the next slot");
+    simulated_time = 0;
     expect(!strcmp(tx_msg.msg, "73 GL") && tx_msg.repeats == 1, "free text replaces the queued QSO message");
     ft8_window_remote(FT8_RC_STOP, 0, NULL);
 
